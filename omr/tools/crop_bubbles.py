@@ -27,6 +27,7 @@ label   : write crops to ``crops/<split>/<class>/<sheet_id>/`` and refresh the
 Class rules (per bubble):
     state == erasure without "erased"    -> marked letter erasure_smudge
     state == erasure with "erased": X    -> X erasure_smudge, marked shaded
+    state == invalid                     -> marked letter shaded
     letter marked                        -> shaded
     otherwise                            -> empty
 
@@ -34,6 +35,10 @@ Multi-mark items stay ``state: multi`` in the truth with every marked
 letter listed. Each filled bubble is still a ``shaded`` crop: a 44x44
 crop cannot see the neighbouring bubble, so multi is decided at item
 level by counting shaded bubbles.
+
+Explicitly invalid items follow the same per-bubble rule: their marked
+letters remain ``shaded`` crops while ``state: invalid`` records the
+item-level truth.
 
 Usage (from omr/):
     python tools/crop_bubbles.py preview \

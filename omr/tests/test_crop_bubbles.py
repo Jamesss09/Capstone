@@ -15,3 +15,10 @@ def test_multiple_erased_letters_are_supported():
     assert classify(row, "A") == "erasure_smudge"
     assert classify(row, "C") == "erasure_smudge"
     assert classify(row, "D") == "shaded"
+
+
+def test_invalid_item_keeps_marked_bubble_shaded():
+    row = {"marked": "A", "state": "invalid"}
+
+    assert classify(row, "A") == "shaded"
+    assert classify(row, "B") == "empty"

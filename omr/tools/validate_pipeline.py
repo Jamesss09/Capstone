@@ -76,7 +76,7 @@ def _truth_state(row: dict[str, Any]) -> str:
     state = row.get("state", "blank")
     if state == "valid":
         return "answered"
-    if state in {"blank", "multi", "erasure"}:
+    if state in {"blank", "multi", "erasure", "invalid"}:
         return state
     raise ValueError(f"unknown truth state {state!r}")
 
