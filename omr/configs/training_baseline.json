@@ -1,0 +1,14 @@
+{
+  "device": "cpu",
+  "seed": 42,
+  "epochs": 20,
+  "batch_size": 64,
+  "learning_rate": 0.001,
+  "weight_decay": 0.0,
+  "class_balancing": "none",
+  "augmentation": false,
+  "rotation_degrees": 3.0,
+  "translation_pixels": 2.0,
+  "brightness_min": 0.9,
+  "brightness_max": 1.1
+}

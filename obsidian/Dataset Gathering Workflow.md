@@ -85,6 +85,10 @@ Create the matching `sheet_NNN.json`:
 - `capture` documents conditions: `device`, `lighting`, `angle`, `instrument`. Fill them in — this is how we later find which conditions the model struggles with.
 - `items`: one row per question with `section`, `item` (1-based), `marked` (letter **or list of letters** for multi-mark), `state` (`valid` | `erasure` | `blank` | `multi`).
 - Marked section can be omitted from the list = treated as blank/empty.
+- Compatibility remains unchanged: omitted items are implicit blanks. Add `--require-complete` to `preview`/`label` when a new intake must explicitly annotate all 100 items. Duplicate questions, invalid ranges/options, and inconsistent states are rejected before crop writes; source truth JSON is not rewritten.
+- For an erased answer replaced elsewhere, use `"state": "erasure", "erased": "A", "marked": "C"`: A is `erasure_smudge`, C is `shaded`. Without `erased`, the legacy marked option itself is the smudge.
+- Legacy `erased` history on another state (for example a blank) is preserved and warned about, not silently relabeled; the existing state-based crop rule still applies. Adjudicate ambiguous history before a new training run.
+- An explicit `invalid` item preserves its marked bubble labels but generates a warning: its invalid cause may require evidence beyond the three crop classes. Do not silently relabel such an item as valid.
 
 ### Step 3 — Preview (NEVER skip)
 ```
@@ -95,8 +99,13 @@ This SIFT-registers the sheet against `Answer_Key_Format.jpg`, adapts the per-ro
 ### Step 4 — Inspect the two QA images
 - `_contact_sheet_sheet_005.png` — **label QA**: do crops visually match their labels? (shaded look filled, empty look blank, erasures look smudgy)
 - `_overlay_sheet_005.png` — **alignment QA**: are the red ROI circles centered on the printed bubbles?
+- `_contact_sheet_sheet_005_p001.png` through `_p006.png` — **complete label QA**: all 410 crops, once each, with section/item/option/class captions (80 per page). The original overview is only a sample; inspect all pages.
 
 If anything is wrong → fix the truth JSON (or recapture) → re-run preview. Only proceed when both pass.
+
+`--extraction-mode reviewed` preserves annotation overrides (the compatible default). `--extraction-mode automatic` ignores truth-side geometry. Actual mode and source hashes are recorded in `_provenance.json`. Use separate `--dataset` roots for automatic and reviewed versions; a tracked sheet cannot switch modes in place. Reviewed crops support classifier development, **not proof of automatic production alignment**.
+
+Crop replacements are staged and decoded before promotion; caught failures restore old files/metadata. This is not a crash-atomic database transaction: after forced termination, preserve `.crop-stage-*` recovery assets and inspect the manifest before retrying.
 
 ### Step 5 — Commit to training data
 ```
@@ -110,6 +119,8 @@ python tools/assign_splits.py --train sheet_001 sheet_002 --val sheet_003 --test
 python tools/assign_splits.py --train sheet_001 sheet_002 --val sheet_003 --test sheet_004 --apply   # move + update manifest
 ```
 Always **dry-run first** (`--apply` omitted prints the plan only). Never move individual crops between splits.
+
+Optional provenance lives beside a manifest in `_provenance.json` (`schema_version: 1`, `sheets` keyed by image ID). Record top-level `physical_sheet_id` for the paper and a distinct `capture_id` for each photo. Related captures must stay together, including captures not named in a split command. Missing legacy identity remains **unknown**, not certified independence. Use `--provenance PATH --require-provenance` for strict split intake. CSV columns and existing IDs remain unchanged.
 
 ---
 
@@ -161,6 +172,15 @@ Log every variation in `capture` so per-condition evaluation is possible later. 
 
 ## 6. Command quick reference (run from `omr/`)
 
+### Evaluate intake without confusing manual and automatic extraction
+
+- Automatic: `python tools/validate_pipeline.py --sheets dataset/mobile_batch2 --manifest dataset/mobile_batch2/crops/preview/_manifest.csv --split preview --parity-policy report`
+- Reviewed-crop classifier diagnostic: add `--extraction-mode reviewed-crops`; its results do not establish capture acceptance or automatic registration quality.
+- Optional complete official key: add `--answer-key key.json` for score error/pass-fail comparisons. Otherwise no score-accuracy claim is made.
+- Rejections and accepted-only denominators are reported together. Empty valid-answer denominators produce null accuracy. Reports group by available device/lighting/angle/instrument metadata, retaining unknown values.
+- Full evaluation requires source images for every manifest sheet in the selected split. Explicit `--limit N` is for subset diagnostics only; inspect `source_coverage` for expected/missing/selected IDs rather than calling a subset a complete benchmark.
+- Historical 25-sheet metrics above are not Batch 2 metrics; Batch 2 remains unpromoted intake until QA and family-safe split assignment.
+
 | Task | Command |
 | --- | --- |
 | QA new sheet | `python tools/crop_bubbles.py preview --image dataset/raw_sheets/sheet_NNN.jpg --truth dataset/raw_sheets/sheet_NNN.json` |
@@ -168,7 +188,7 @@ Log every variation in `capture` so per-condition evaluation is possible later. 
 | Move sheets between splits | `python tools/assign_splits.py --train ... --val ... --test ... --apply` |
 | Load for training | `BubbleDataset("dataset/crops/_manifest.csv", split="train")` from `core/dataset.py` |
 | Reproduce held-out model report | `python tools/evaluate_model.py --checkpoint models/final_three_class/best.pt --manifest dataset/crops/_manifest.csv --split test --expected-report models/final_three_class/test_report.json` |
-| Validate full 25-sheet pipeline | `python tools/validate_pipeline.py --output models/final_three_class/pipeline_report.json` |
+| Validate full 25-sheet pipeline | `python tools/validate_pipeline.py` (prints without overwriting historical reports) |
 | Recognize one sheet | `python tools/recognize_sheet.py --image dataset/raw_sheets/sheet_001.jpg --output recognition.json --debug-overlay recognition-overlay.png` |
 | Sheet-config sanity | see `core/sheet_config.py` (`SHEET_SECTIONS`, `OPTION_COUNT`), exposed at `GET /sheet-config` in `app.py` |
 

@@ -11,6 +11,7 @@ the split a column, so whole sheets can be reassigned without copying files.
 from __future__ import annotations
 
 import csv
+import warnings
 from pathlib import Path
 from typing import Callable
 
@@ -20,6 +21,7 @@ import torch
 from torch.utils.data import Dataset
 
 from core.bubble_model import bubble_to_tensor
+from core.dataset_index import load_manifest, load_provenance, validate_manifest
 
 CLASSES = ("shaded", "empty", "erasure_smudge")
 CLASS_TO_IDX = {name: index for index, name in enumerate(CLASSES)}
@@ -50,6 +52,8 @@ class BubbleDataset(Dataset):
         split: str | None = None,
         root: str | Path | None = None,
         transform: Callable[[np.ndarray], torch.Tensor] | None = None,
+        *,
+        provenance: str | Path | None = None,
     ) -> None:
         self.manifest = Path(manifest)
         self.root = Path(root) if root is not None else self.manifest.parent
@@ -57,8 +61,14 @@ class BubbleDataset(Dataset):
         self.classes = CLASSES
         self.class_to_idx = CLASS_TO_IDX
 
-        with self.manifest.open(newline="", encoding="utf-8") as handle:
-            rows = list(csv.DictReader(handle))
+        rows = load_manifest(self.manifest)
+        self.provenance = load_provenance(Path(provenance) if provenance else self.manifest.parent / "_provenance.json")
+        self.integrity_warnings = validate_manifest(rows, self.root, self.provenance)
+        if self.integrity_warnings:
+            warnings.warn(
+                f"{len(self.integrity_warnings)} sheet(s) have unknown capture-family provenance",
+                UserWarning, stacklevel=2,
+            )
         if split is not None:
             rows = [row for row in rows if row["split"] == split]
 

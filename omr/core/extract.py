@@ -250,6 +250,7 @@ def refine_lattice(
         "ring_coverage": ring_coverage,
         "quality": quality,
         "sections": section_diagnostics,
+        "alignment_residuals": lattice_alignment_diagnostics(circles, template, offsets, max_distance=max_shift),
     }
     return offsets, diagnostics
 
@@ -268,6 +269,57 @@ def refined_center(
         center_x += float(np.polyval(dx_coefficients, item_number))
         center_y += float(np.polyval(dy_coefficients, item_number))
     return center_x, center_y
+
+
+def lattice_alignment_diagnostics(
+    circles: np.ndarray, template: dict, offsets: dict, *, max_distance: float = 28.0,
+) -> dict:
+    """One-to-one post-fit ring residuals; diagnostic only, never changes geometry."""
+    validate_template(template)
+    if not np.isfinite(max_distance) or max_distance <= 0:
+        raise ValueError("max_distance must be finite and positive")
+    if not isinstance(circles, np.ndarray) or circles.ndim != 2 or circles.shape[1] < 2 or not np.isfinite(circles[:, :2]).all():
+        raise ValueError("circles must be finite Nx2/Nx3 coordinates")
+    targets, section_names = [], []
+    for section in template["sections"]:
+        for number in range(1, section["items"] + 1):
+            for option in range(section["options"]):
+                targets.append(refined_center(section, number, option, offsets))
+                section_names.append(section["name"])
+    distances = np.hypot(
+        np.asarray(targets)[:, None, 0] - circles[None, :, 0],
+        np.asarray(targets)[:, None, 1] - circles[None, :, 1],
+    )
+    target_indices, ring_indices = np.where(distances <= max_distance)
+    pairs = sorted((float(distances[t, r]), int(t), int(r)) for t, r in zip(target_indices, ring_indices))
+    used_targets, used_rings, matched = set(), set(), {}
+    for distance, target, ring in pairs:
+        if target not in used_targets and ring not in used_rings:
+            used_targets.add(target)
+            used_rings.add(ring)
+            matched[target] = distance
+    nearest = {}
+    if len(circles):
+        for target, ring in enumerate(np.argmin(distances, axis=1)):
+            if distances[target, ring] <= max_distance:
+                nearest[target] = int(ring)
+
+    def summary(indices):
+        residuals = [matched[i] for i in indices if i in matched]
+        candidates = [nearest[i] for i in indices if i in nearest]
+        return {
+            "expected_bubbles": len(indices), "matched_unique_rings": len(residuals),
+            "unmatched_positions": len(indices) - len(residuals),
+            "duplicate_nearest_associations": len(candidates) - len(set(candidates)),
+            "residual_p50_px": float(np.percentile(residuals, 50)) if residuals else None,
+            "residual_p95_px": float(np.percentile(residuals, 95)) if residuals else None,
+            "residual_max_px": float(max(residuals)) if residuals else None,
+        }
+    return {
+        **summary(list(range(len(targets)))),
+        "sections": {section["name"]: summary([i for i, name in enumerate(section_names) if name == section["name"]])
+                     for section in template["sections"]},
+    }
 
 
 def extract_bubbles(

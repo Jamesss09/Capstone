@@ -66,12 +66,13 @@ python tools/recognize_sheet.py `
   --debug-overlay recognition-overlay.png
 
 python tools/validate_pipeline.py `
-  --output models/final_three_class/pipeline_report.json
+  --split test
 ```
 
 Add `--answer-key key.json` to the first command for scoring. The second command
 uses truth only after recognition and verifies byte-for-byte crop parity against
 the ignored local dataset.
+Omit `--split test` for the full local dataset. Reports print by default; `--output` requires a new report path and never replaces historical evidence.
 Use `--split val` or `--split test` for split-specific evidence, and
 `--erasure-threshold` only when evaluating an explicit threshold candidate.
 
@@ -82,6 +83,22 @@ Additional real phone captures under varied devices, angles, and lighting remain
 required before broad field deployment.
 
 ## Configuration
+
+### Development evaluation modes
+
+`tools/validate_pipeline.py` defaults to automatic image-only production extraction and strict stored-crop parity. It now reports attempted/accepted/rejected sheets, rejection reasons, accepted-only denominators, exact sheets, item-state errors, and capture-condition groups. An all-rejected batch has null accuracy. Missing identity/conditions remain explicit warnings/unknown groups.
+
+Every selected manifest sheet must have a source image. A missing source fails full evaluation rather than silently shrinking the batch. Explicit `--limit N` permits intentional subset diagnostics; `source_coverage` lists expected, discovered, missing, and selected sheet IDs and whether source coverage is complete. This is separate from capture acceptance.
+
+For external intake use `--sheets PATH --manifest PATH --split preview --parity-policy report`. Reviewed stored crops can instead be tested with `--extraction-mode reviewed-crops`; this is a **classifier diagnostic**, not automatic alignment or capture-acceptance evidence. Manual geometry never enters automatic recognition. Optional `--answer-key key.json` measures score error and pass/fail flips; absent a complete supplied key, scoring evidence is unavailable.
+
+Reports are printed unless `--output NEW_PATH` is explicitly supplied; existing reports/artifacts are not replaced. Direct service evaluation does not exercise API ingestion limits or mobile upload behavior.
+
+### Alignment diagnostics
+
+Lattice reports now include `alignment_residuals`: unique one-to-one ring matches, unmatched positions, duplicate nearest associations, and p50/p95/max fitted-center distances in pixels, overall and per section. No detected matches means null residuals. The existing detected rings are reused; offsets and crop pixels are unchanged.
+
+These are **diagnostic measurements**, not calibrated acceptance thresholds. High coverage or low residuals alone do not prove accurate recognition. No per-photo coordinates, new rejection gates, or truth-side overrides were added to production.
 
 Artifact hashes and production thresholds are versioned in the model card.
 Runtime paths and execution settings can be overridden for deployment:

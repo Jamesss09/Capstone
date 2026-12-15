@@ -12,7 +12,16 @@ from __future__ import annotations
 import argparse
 import csv
 import shutil
+import os
+import tempfile
 from pathlib import Path
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from core.dataset_index import (
+    load_manifest as read_manifest, load_provenance, validate_manifest, plan_assignments,
+    resolve_crop,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_FIELDS = ("sheet_id", "split", "class", "path")
@@ -22,8 +31,7 @@ SPLITS = ("train", "val", "test")
 def load_manifest(path: Path) -> list[dict]:
     if not path.exists():
         raise SystemExit(f"manifest not found: {path}")
-    with path.open(newline="", encoding="utf-8") as handle:
-        return list(csv.DictReader(handle))
+    return read_manifest(path)
 
 
 def write_manifest(path: Path, rows: list[dict]) -> None:
@@ -31,10 +39,15 @@ def write_manifest(path: Path, rows: list[dict]) -> None:
         rows,
         key=lambda row: (row["sheet_id"], row["split"], row["class"], row["path"]),
     )
-    with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=MANIFEST_FIELDS)
-        writer.writeheader()
-        writer.writerows(rows)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, suffix=".csv")
+    try:
+        with os.fdopen(fd, "w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=MANIFEST_FIELDS)
+            writer.writeheader()
+            writer.writerows(rows)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def parse_assignments(args: argparse.Namespace) -> dict[str, str]:
@@ -69,6 +82,8 @@ def main() -> None:
     parser.add_argument("--train", nargs="+", default=[], metavar="SHEET")
     parser.add_argument("--val", nargs="+", default=[], metavar="SHEET")
     parser.add_argument("--test", nargs="+", default=[], metavar="SHEET")
+    parser.add_argument("--provenance", type=Path)
+    parser.add_argument("--require-provenance", action="store_true")
     parser.add_argument(
         "--apply", action="store_true",
         help="move the files and rewrite the manifest (default is a dry run)",
@@ -78,6 +93,9 @@ def main() -> None:
     manifest = args.manifest or args.dataset / "crops" / "_manifest.csv"
     crops_root = manifest.parent
     rows = load_manifest(manifest)
+    provenance = load_provenance(args.provenance or manifest.parent / "_provenance.json")
+    for warning in validate_manifest(rows, crops_root, provenance, require_provenance=args.require_provenance):
+        print("warning:", warning)
     assignments = parse_assignments(args)
     if not assignments:
         raise SystemExit("assign at least one sheet with --train/--val/--test")
@@ -102,30 +120,36 @@ def main() -> None:
         ]
         plan.append((sheet, split, targets))
 
+    planned = plan_assignments(rows, assignments, provenance)
+    moves = []
+    destinations = set()
+    for old, new in zip(rows, planned):
+        source, destination = resolve_crop(crops_root, old["path"]), resolve_crop(crops_root, new["path"])
+        if destination in destinations:
+            raise ValueError("duplicate resolved crop destination")
+        destinations.add(destination)
+        if source != destination:
+            if destination.exists():
+                raise ValueError(f"refusing to overwrite {destination}")
+            moves.append((source, destination))
     for sheet, split, targets in plan:
         current = ", ".join(sorted({row["split"] for row, _ in targets}))
         print(f"{sheet}: {len(targets)} crops  {current} -> {split}")
-
     if not args.apply:
         print("\ndry run; pass --apply to move files and update the manifest")
         return
-
-    for sheet, split, targets in plan:
-        for row, target in targets:
-            source = crops_root / row["path"]
-            destination = crops_root / target
-            if source != destination:
-                if source.exists() and destination.exists():
-                    raise SystemExit(f"refusing to overwrite {destination}")
-                if source.exists():
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(source), str(destination))
-                elif not destination.exists():
-                    raise SystemExit(f"missing crop: {source}")
-            row["split"] = split
-            row["path"] = target.as_posix()
-
-    write_manifest(manifest, rows)
+    completed = []
+    try:
+        for source, destination in moves:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), str(destination))
+            completed.append((source, destination))
+        write_manifest(manifest, planned)
+    except Exception:
+        for source, destination in reversed(completed):
+            source.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(destination), str(source))
+        raise
     prune_empty(crops_root)
     print(f"\nupdated {manifest}")
 

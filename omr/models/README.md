@@ -47,13 +47,15 @@ decisions, and 100 item states across the local 25-sheet dataset:
 
 ```powershell
 python tools/validate_pipeline.py `
-  --output models/final_three_class/pipeline_report.json
+  --split test
 ```
 
 The recorded report has exact crop parity for all 10,250 crops, 99.23%
 production bubble accuracy, 97.04% exact item accuracy, and 98.02% valid-answer
 accuracy. These measurements use the existing scanned-sheet dataset; phone
 captures still require field validation.
+
+Omit `--split test` to check all 25 sheets. Reports print to stdout by default; use `--output NEW_REPORT.json` only for a new report path. Do not overwrite the locked `pipeline_report.json` or its model-card hash.
 
 Production startup verifies the checkpoint, calibrated template, and packaged
 reference image against the model card. The pipeline report is also hashed in
@@ -73,8 +75,38 @@ weighted points, percentage, correct/incorrect counts, and Passed/Failed status.
 
 ## Training reproducibility limitation
 
+### Evaluation metric compatibility
+
+New evaluator reports use `loss_aggregation: global_weighted_mean`: summed weighted cross-entropy divided by total target weight, independent of batch partition (up to floating-point rounding). `legacy_batch_mean_loss` retains the old batch-weighted mean solely for comparison with historical reports. Historical reference checks still verify the original loss, confusion matrix, and counts; saved reports are not rewritten.
+
+Reference evaluation remains hash-strict. For separately collected crops, use `--dataset-role external --split preview --decision-policy both` with that collection's manifest. Checkpoint verification remains mandatory, but the report labels the different dataset and reports whether its manifest matches the reference. External reports cannot be used with `--expected-report`. Argmax and production-threshold results remain separate.
+
 The original training script and full hyperparameter/augmentation recipe were
 not preserved with these checkpoints. The network architecture, preprocessing,
 checkpoint loading, and held-out evaluation are now reproducible, but retraining
 an identical checkpoint is not yet guaranteed. A future training run must save
 its complete configuration and command alongside the resulting model.
+
+### Reproducible candidate training
+
+The new baseline is an explicitly configured experiment, **not a reconstruction of the original lost training recipe**:
+
+```powershell
+python tools/train_model.py --config configs/training_baseline.json --manifest dataset/crops/_manifest.csv --output-dir models/candidates/NEW_RUN
+```
+
+First adjudicate labels and assign physical-sheet families to splits. Known `physical_sheet_id` and `capture_id` provenance is required by default. `--allow-legacy-provenance` is an explicit, recorded limitation, not proof of independence. Preview intake is rejected; all training classes and complete canonical 410-crop sheets are required.
+
+Defaults: CPU/seed 42, Adam 0.001, 20 epochs, batch 64, no balancing/augmentation. Optional inverse-frequency weights use training counts only. Optional bounded rotation/translation/brightness affects train only, never validation/test. The earliest minimum **global validation loss** selects `best.pt`.
+
+Each new run saves resolved config, command/environment, group/content snapshot, full history, loader-compatible checkpoint, and `candidate.json` marked `requires_validation`. Test crop pixels are never read or hashed during training. Existing nonempty outputs, input-data roots, and production artifact directories are protected.
+
+Training does not emit a production model card, calibrate thresholds, or replace `final_three_class/best.pt`. A candidate needs independent crop/full-sheet evaluation, validation-only threshold selection, and a separate approved promotion step. No field-readiness claim follows from a completed training command.
+
+For the first argmax evaluation, explicitly pass the candidate metadata (the argument retains its historical name):
+
+```powershell
+python tools/evaluate_model.py --checkpoint models/candidates/NEW_RUN/best.pt --model-card models/candidates/NEW_RUN/candidate.json --manifest dataset/crops/_manifest.csv --split val --decision-policy argmax
+```
+
+Candidate metadata contains checkpoint/manifest provenance but no production thresholds or pipeline approval; it cannot start the production service as a production card.

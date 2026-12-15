@@ -34,8 +34,10 @@ from core.bubble_model import (
     load_bubble_model,
     resolve_device,
     verify_model_card_hashes,
+    verify_checkpoint_model_card,
 )
 from core.dataset import BubbleDataset
+from core.evaluation import classification_metrics as shared_metrics, classification_loss_totals
 
 
 def _safe_div(numerator: int, denominator: int) -> float:
@@ -44,35 +46,7 @@ def _safe_div(numerator: int, denominator: int) -> float:
 
 def classification_metrics(confusion: list[list[int]], classes: tuple[str, ...]) -> dict[str, Any]:
     """Compute dependency-free aggregate and per-class metrics."""
-    size = len(classes)
-    if len(confusion) != size or any(len(row) != size for row in confusion):
-        raise ValueError("confusion matrix dimensions must match classes")
-
-    total = sum(sum(row) for row in confusion)
-    correct = sum(confusion[index][index] for index in range(size))
-    per_class: dict[str, dict[str, float | int]] = {}
-
-    for index, name in enumerate(classes):
-        true_positive = confusion[index][index]
-        support = sum(confusion[index])
-        predicted = sum(confusion[row][index] for row in range(size))
-        precision = _safe_div(true_positive, predicted)
-        recall = _safe_div(true_positive, support)
-        f1 = _safe_div(2 * precision * recall, precision + recall)
-        per_class[name] = {
-            "precision": precision,
-            "recall": recall,
-            "f1": f1,
-            "support": support,
-        }
-
-    return {
-        "accuracy": _safe_div(correct, total),
-        "balanced_accuracy": sum(item["recall"] for item in per_class.values()) / size,
-        "macro_f1": sum(item["f1"] for item in per_class.values()) / size,
-        "confusion_matrix": confusion,
-        "per_class": per_class,
-    }
+    return shared_metrics(confusion, classes)
 
 
 def require_reference_cpu(device_name: str) -> None:
@@ -94,16 +68,27 @@ def evaluate(
     model_card: Path,
     batch_size: int = 64,
     device_name: str = "cpu",
+    *,
+    dataset_role: str = "reference",
+    decision_policy: str = "argmax",
+    provenance: Path | None = None,
 ) -> dict[str, Any]:
     """Evaluate one manifest split and return a JSON-serializable report."""
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")
 
-    verified_card = verify_model_card_hashes(model_card, checkpoint, manifest)
+    if dataset_role not in ("reference", "external") or decision_policy not in ("argmax", "production", "both"):
+        raise ValueError("unknown dataset role or decision policy")
+    verified_card = (
+        verify_model_card_hashes(model_card, checkpoint, manifest) if dataset_role == "reference"
+        else verify_checkpoint_model_card(model_card, checkpoint)
+    )
+    if split == "preview" and dataset_role != "external":
+        raise ValueError("preview evaluation requires an external dataset")
 
     device = resolve_device(device_name)
     loaded = load_bubble_model(checkpoint, device=device)
-    dataset = BubbleDataset(manifest, split=split)
+    dataset = BubbleDataset(manifest, split=split, provenance=provenance)
     if tuple(dataset.classes) != loaded.classes:
         raise ValueError(
             f"dataset classes {tuple(dataset.classes)!r} do not match checkpoint {loaded.classes!r}"
@@ -116,7 +101,17 @@ def evaluate(
     criterion = nn.CrossEntropyLoss(weight=weights)
 
     confusion = [[0 for _ in loaded.classes] for _ in loaded.classes]
+    production_confusion = [[0 for _ in loaded.classes] for _ in loaded.classes]
+    erasure_threshold = None
+    if decision_policy in ("production", "both"):
+        from core.recognition import REQUIRED_CLASSES
+        if loaded.classes != REQUIRED_CLASSES:
+            raise ValueError("production policy requires the three production classes")
+        erasure_threshold = float(verified_card["production_decision"]["erasure_probability_threshold"])
+        if not 0 <= erasure_threshold <= 1:
+            raise ValueError("invalid production erasure threshold")
     loss_sum = 0.0
+    global_numerator = global_denominator = 0.
     sample_count = 0
     loaded.model.eval()
 
@@ -126,6 +121,9 @@ def evaluate(
             targets = targets.to(device)
             logits = loaded.model(images)
             loss = criterion(logits, targets)
+            numerator, denominator = classification_loss_totals(logits, targets, weights)
+            global_numerator += numerator
+            global_denominator += denominator
             predictions = logits.argmax(dim=1)
 
             current = targets.size(0)
@@ -133,9 +131,16 @@ def evaluate(
             sample_count += current
             for truth, prediction in zip(targets.cpu().tolist(), predictions.cpu().tolist()):
                 confusion[truth][prediction] += 1
+            if erasure_threshold is not None:
+                from core.recognition import select_bubble_class
+                for truth, probabilities in zip(targets.cpu().tolist(), torch.softmax(logits, dim=1).cpu().tolist()):
+                    label, _ = select_bubble_class(dict(zip(loaded.classes, probabilities)), erasure_threshold)
+                    production_confusion[truth][loaded.classes.index(label)] += 1
 
-    metrics = classification_metrics(confusion, loaded.classes)
-    metrics["loss"] = loss_sum / sample_count
+    metrics = classification_metrics(production_confusion if decision_policy == "production" else confusion, loaded.classes)
+    metrics["loss"] = global_numerator / global_denominator
+    metrics["loss_aggregation"] = "global_weighted_mean"
+    metrics["legacy_batch_mean_loss"] = loss_sum / sample_count
     counts = {
         name: metrics["per_class"][name]["support"]
         for name in loaded.classes
@@ -155,7 +160,16 @@ def evaluate(
         "sheets": sorted(dataset.sheets()),
         "counts": counts,
         "metrics": metrics,
+        "dataset_role": dataset_role,
+        "decision_policy": "argmax" if decision_policy == "both" else decision_policy,
+        "reference_manifest_matches": file_sha256(manifest) == verified_card["dataset"]["manifest_sha256"],
+        "integrity_warnings": dataset.integrity_warnings,
     }
+    if erasure_threshold is not None:
+        report["production_policy"] = {
+            **classification_metrics(production_confusion, loaded.classes),
+            "erasure_probability_threshold": erasure_threshold,
+        }
     report["model_card"] = model_card.as_posix()
     report["model_card_sha256"] = file_sha256(model_card)
     report["model_id"] = verified_card.get("model_id")
@@ -166,6 +180,10 @@ def verify_expected(actual: dict[str, Any], expected_path: Path) -> None:
     """Fail if core predictions differ from a previously saved report."""
     require_reference_cpu(str(actual.get("device", "")))
     expected = json.loads(expected_path.read_text(encoding="utf-8"))
+    if actual.get("dataset_role", "reference") != "reference":
+        raise ValueError("external data cannot verify a reference report")
+    if actual.get("decision_policy", "argmax") != expected.get("decision_policy", "argmax"):
+        raise ValueError("reference decision policy mismatch")
     expected_metrics = expected["metrics"]
     actual_metrics = actual["metrics"]
 
@@ -180,7 +198,10 @@ def verify_expected(actual: dict[str, Any], expected_path: Path) -> None:
     }
     failures = [name for name, (left, right) in checks.items() if left != right]
     for name in ("loss", "accuracy", "balanced_accuracy", "macro_f1"):
-        if abs(float(actual_metrics[name]) - float(expected_metrics[name])) > 1e-9:
+        value = actual_metrics[name]
+        if name == "loss" and "loss_aggregation" not in expected_metrics:
+            value = actual_metrics.get("legacy_batch_mean_loss", value)
+        if abs(float(value) - float(expected_metrics[name])) > 1e-9:
             failures.append(name)
     if failures:
         raise RuntimeError(f"evaluation does not reproduce {expected_path}: {', '.join(failures)}")
@@ -195,7 +216,10 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         help="defaults to model_card.json beside the checkpoint",
     )
-    parser.add_argument("--split", choices=("train", "val", "test"), default="test")
+    parser.add_argument("--split", choices=("train", "val", "test", "preview"), default="test")
+    parser.add_argument("--dataset-role", choices=("reference", "external"), default="reference")
+    parser.add_argument("--decision-policy", choices=("argmax", "production", "both"), default="argmax")
+    parser.add_argument("--provenance", type=Path)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--device", default="cpu", help="cpu, auto, cuda, or another torch device")
     parser.add_argument("--expected-report", type=Path)
@@ -206,7 +230,13 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     model_card = args.model_card or args.checkpoint.parent / "model_card.json"
+    if args.output and (args.output.exists() or args.output.resolve() in {
+        args.checkpoint.resolve(), model_card.resolve(), args.manifest.resolve(),
+    }):
+        raise ValueError("output must be a new report path, not an existing artifact")
     if args.expected_report:
+        if args.dataset_role != "reference":
+            raise ValueError("external data cannot verify a reference report")
         require_reference_cpu(args.device)
     report = evaluate(
         checkpoint=args.checkpoint,
@@ -215,6 +245,9 @@ def main() -> None:
         model_card=model_card,
         batch_size=args.batch_size,
         device_name=args.device,
+        dataset_role=args.dataset_role,
+        decision_policy=args.decision_policy,
+        provenance=args.provenance,
     )
     if args.expected_report:
         verify_expected(report, args.expected_report)

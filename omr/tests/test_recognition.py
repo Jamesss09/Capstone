@@ -180,3 +180,24 @@ def test_pipeline_artifact_hashes_detect_changed_reference(tmp_path: Path):
 
     with pytest.raises(RuntimeError, match="reference SHA-256 mismatch"):
         verify_pipeline_artifacts(card, template, reference)
+
+
+def test_production_report_preserves_alignment_diagnostics(monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+    import core.extract as extract
+    from core.recognition import RecognitionService
+    service = RecognitionService()
+    template = service.template
+    circles = np.array([(*extract.template_center(section, number, option), 18.)
+                        for section in template["sections"]
+                        for number in range(1, section["items"] + 1)
+                        for option in range(section["options"])])
+    monkeypatch.setattr(extract, "detect_bubble_rings", lambda _: circles)
+    registered = np.full((3328, 2404), 255, np.uint8)
+    service.registrar = SimpleNamespace(register=lambda image: (registered, {"method": "sift", "inliers": 100}))
+    checker = np.tile(np.array([0, 255], np.uint8), (100, 100))
+    report = service.process(checker).report
+    assert report["lattice"]["alignment_residuals"]["matched_unique_rings"] == 410
+    assert report["lattice"]["alignment_residuals"]["residual_p95_px"] < 1e-6
+    assert report["bubble_count"] == 410
