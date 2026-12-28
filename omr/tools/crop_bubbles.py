@@ -375,6 +375,13 @@ def main() -> None:
     preview.add_argument("--template", type=Path, default=TEMPLATE_PATH)
     preview.add_argument("--dataset", type=Path, default=ROOT / "dataset")
     preview.add_argument("--sheet-id", default=None)
+    preview.add_argument(
+        "--disable-refinement-section",
+        action="append",
+        default=[],
+        metavar="SECTION",
+        help="use registered template centers for this section (repeatable)",
+    )
 
     label = sub.add_parser("label")
     label.add_argument("--image", type=Path, required=True)
@@ -383,6 +390,13 @@ def main() -> None:
     label.add_argument("--dataset", type=Path, default=ROOT / "dataset")
     label.add_argument("--split", choices=("train", "val", "test"), required=True)
     label.add_argument("--sheet-id", default=None)
+    label.add_argument(
+        "--disable-refinement-section",
+        action="append",
+        default=[],
+        metavar="SECTION",
+        help="use registered template centers for this section (repeatable)",
+    )
     for command in (preview, label):
         command.add_argument("--require-complete", action="store_true")
         command.add_argument("--extraction-mode", choices=("automatic", "reviewed"), default="reviewed")
@@ -407,6 +421,16 @@ def main() -> None:
         f"rows={lattice['matched_rows']}/{lattice['expected_rows']} "
         f"rings={lattice['ring_matches']}/{lattice['expected_bubbles']}"
     )
+    disabled = set(args.disable_refinement_section)
+    unknown = disabled.difference(offsets)
+    if unknown:
+        parser.error(
+            "unknown refinement section(s): " + ", ".join(sorted(unknown))
+        )
+    for section_name in disabled:
+        offsets.pop(section_name)
+    if disabled:
+        print("refinement fallback:", ", ".join(sorted(disabled)))
     records, actual_mode, sections = prepare_crops(
         warped, template, truth, offsets, extraction_mode=args.extraction_mode,
     )
