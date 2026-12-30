@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
 from core.bubble_model import file_sha256
 from core.dataset_index import canonical_crop_name, load_manifest, load_provenance, resolve_crop, validate_manifest
 from core.evaluation import (
-    classification_metrics, compare_items, marked_letter,
+    classification_metrics, compare_items, final_answer_truth, marked_letter,
     truth_state as _truth_state, recognized_state as _recognized_state,
 )
 from core.extract import BubbleCrop
@@ -75,9 +75,12 @@ def evaluate_pipeline(
     sheets: Path, manifest: Path, *, service: RecognitionService,
     extraction_mode: str = "automatic", split: str | None = None,
     answer_key: dict | None = None, provenance: Path | None = None, limit: int | None = None,
+    truth_policy: str = "annotated",
 ) -> dict:
     if extraction_mode not in ("automatic", "reviewed-crops"):
         raise ValueError("unknown extraction mode")
+    if truth_policy not in ("annotated", "final_mark"):
+        raise ValueError("unknown truth policy")
     if limit is not None and limit < 1:
         raise ValueError("limit must be positive")
     if split is not None and split not in ("train", "val", "test", "preview"):
@@ -117,12 +120,15 @@ def evaluate_pipeline(
     totals, truth_counts, actual_counts, errors, transitions = (Counter() for _ in range(5))
     split_totals = defaultdict(Counter)
     conditions = {field: defaultdict(Counter) for field in ("device", "lighting", "angle", "instrument")}
+    critical = Counter()
     per_sheet, score_rows = [], []
     accepted = mismatched = missing = compared = perfect = 0
     for image_path in images:
         sheet = image_path.stem
         original_truth = json.loads(image_path.with_suffix(".json").read_text(encoding="utf-8"))
         truth = validate_truth(original_truth, service.template, expected_sheet_id=sheet)
+        if truth_policy == "final_mark":
+            truth = final_answer_truth(truth)
         warnings.extend(f"{sheet}: {warning}" for warning in truth_warnings(original_truth, service.template))
         sheet_rows = by_sheet[sheet]
         sheet_split = sheet_rows[0]["split"]
@@ -141,11 +147,29 @@ def evaluate_pipeline(
             lattice = run.report["lattice"]
         else:
             crops, predictions = _reviewed_predictions(sheet_rows, manifest, sheet, service)
-            items = decide_items(predictions, service.low_confidence_threshold)
+            items = decide_items(
+                predictions, service.low_confidence_threshold,
+                erasure_policy=getattr(service, "erasure_policy", "invalidate"),
+            )
             registration, lattice = {}, {}
         if len(crops) != 410 or len(predictions) != 410 or len(items) != 100:
             raise ValueError("incomplete recognition output")
         comparison = compare_items(items, truth)
+        item_lookup = {(item["section"], item["item_number"]): item for item in items}
+        source_lookup = {(item["section"], item["item"]): item for item in original_truth["items"]}
+        for target in truth["items"]:
+            key = (target["section"], target["item"])
+            observed = item_lookup[key]
+            if target["state"] == "valid":
+                critical["valid_total"] += 1
+                wrong = observed["status"] != "answered" or observed["marked_answer"] != marked_letter(target)
+                critical["valid_rejected_or_wrong"] += int(wrong)
+                if source_lookup.get(key, {}).get("state") == "erasure":
+                    critical["erased_reshaded_total"] += 1
+                    critical["erased_reshaded_rejected_or_wrong"] += int(wrong)
+            elif target["state"] == "multi":
+                critical["multiple_total"] += 1
+                critical["multiple_accepted"] += int(observed["status"] == "answered")
         accepted += 1
         perfect += comparison["exact_correct"] == 100
         _add_metrics(totals, comparison)
@@ -209,6 +233,8 @@ def evaluate_pipeline(
         bubble_metrics.update(accuracy=None, balanced_accuracy=None, macro_f1=None)
     return {
         "evaluation_mode": extraction_mode,
+        "truth_policy": truth_policy,
+        "erasure_policy": getattr(service, "erasure_policy", "invalidate"),
         "source_coverage": source_coverage,
         "checkpoint_sha256": service.loaded_model.checkpoint_sha256,
         "manifest_sha256": file_sha256(manifest),
@@ -230,6 +256,10 @@ def evaluate_pipeline(
         "item_recognition": {**_accuracy(totals), "truth_state_counts": dict(truth_counts),
                              "recognized_state_counts": dict(actual_counts), "errors": dict(errors),
                              "state_transitions": dict(transitions)},
+        "critical_errors": {key: critical[key] for key in (
+            "valid_total", "valid_rejected_or_wrong", "erased_reshaded_total",
+            "erased_reshaded_rejected_or_wrong", "multiple_total", "multiple_accepted",
+        )},
         "split_item_recognition": {key: {"sheets": count["sheets"], **_accuracy(count)}
                                    for key, count in sorted(split_totals.items())},
         "per_condition": {field: {name: {"sheets": count["sheets"], **_accuracy(count)}
@@ -256,6 +286,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--low-confidence-threshold", type=float)
     parser.add_argument("--erasure-threshold", type=float)
+    parser.add_argument("--erasure-policy", choices=("invalidate", "final_shading"), default="invalidate")
+    parser.add_argument("--truth-policy", choices=("annotated", "final_mark"), default="annotated")
     parser.add_argument("--split", choices=("train", "val", "test", "preview"))
     parser.add_argument("--limit", type=int)
     parser.add_argument("--extraction-mode", choices=("automatic", "reviewed-crops"), default="automatic")
@@ -272,11 +304,13 @@ def main() -> None:
         checkpoint_path=args.checkpoint, model_card_path=args.model_card, template_path=args.template,
         reference_path=args.reference, device=args.device, batch_size=args.batch_size,
         low_confidence_threshold=args.low_confidence_threshold, erasure_threshold=args.erasure_threshold,
+        erasure_policy=args.erasure_policy,
     )
     report = evaluate_pipeline(
         args.sheets, args.manifest, service=service, extraction_mode=args.extraction_mode, split=args.split,
         answer_key=json.loads(args.answer_key.read_text(encoding="utf-8")) if args.answer_key else None,
         provenance=args.provenance, limit=args.limit,
+        truth_policy=args.truth_policy,
     )
     rendered = json.dumps(report, indent=2)
     if args.output:

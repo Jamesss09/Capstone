@@ -84,6 +84,12 @@ required before broad field deployment.
 
 ## Configuration
 
+### Dataset preview QA
+
+`tools/crop_bubbles.py preview` writes one complete, scrollable `_contact_sheet_<sheet_id>.png` containing all 410 crops, grouped under Shaded, Empty, and Erasure / Smudge headers with counts. Each group retains extraction order, with section/item/option and class captions. Inspect the entire image at a readable zoom alongside `_overlay_<sheet_id>.png`. Optional `--contact-sheet-pages` also writes six 80-crop pages in extraction order; pagination is off by default. Older sampled contact sheets must be regenerated for complete single-image QA.
+
+Contact sheets are encoded before replacement, using a temporary sibling file that inherits the destination folder's permissions. Call `contact_sheet()` with the final preview path; do not move a completed PNG from an external temporary directory, which can retain restrictive Windows permissions.
+
 ### Development evaluation modes
 
 `tools/validate_pipeline.py` defaults to automatic image-only production extraction and strict stored-crop parity. It now reports attempted/accepted/rejected sheets, rejection reasons, accepted-only denominators, exact sheets, item-state errors, and capture-condition groups. An all-rejected batch has null accuracy. Missing identity/conditions remain explicit warnings/unknown groups.

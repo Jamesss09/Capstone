@@ -55,8 +55,10 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import sys
 from pathlib import Path
+from uuid import uuid4
 
 import cv2
 import numpy as np
@@ -294,59 +296,93 @@ def write_crops(
     return replace_sheet_crops(records, out_dir, sheet_id, split, manifest, provenance_entry)
 
 
+def _write_qa_image(path: Path, image: np.ndarray) -> None:
+    """Replace QA images via a sibling file inheriting the destination ACL."""
+    success, encoded = cv2.imencode(path.suffix, image)
+    if not success:
+        raise OSError(f"could not encode QA image {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.stem}-{uuid4().hex}.tmp")
+    created = False
+    try:
+        # Normal exclusive creation inherits this folder's permissions. Moving
+        # a file from an external temp directory can retain a restrictive ACL.
+        with temporary.open("xb") as handle:
+            created = True
+            handle.write(encoded.tobytes())
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        if created:
+            temporary.unlink(missing_ok=True)
+
+
+def _contact_sheet_image(records: list[dict], scale: int) -> np.ndarray:
+    """Render every supplied crop in order, with position and class captions."""
+    cell_w, cell_h = max(190, 44 * scale + 8), 44 * scale + 44
+    image = np.full((((len(records) + 9) // 10) * cell_h, 10 * cell_w, 3), 255, np.uint8)
+    for index, record in enumerate(records):
+        row, column = divmod(index, 10)
+        x, y = column * cell_w + 4, row * cell_h + 4
+        crop = cv2.resize(record["image"], (44 * scale, 44 * scale), interpolation=cv2.INTER_NEAREST)
+        image[y:y + 44 * scale, x:x + 44 * scale] = cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
+        for line, caption in enumerate((
+            f"{record['section']}/{record['item']}/{record['letter']}", record["label"],
+        )):
+            cv2.putText(image, caption, (x, y + 44 * scale + 14 + 15 * line),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 1, cv2.LINE_AA)
+    return image
+
+
+def contact_sheet(
+    records: list[dict], path: Path, per_class: int | None = None, scale: int = 4,
+    *, group_by_label: bool = True,
+) -> None:
+    """One complete QA image grouped by class; sampling is explicitly opt-in."""
+    if scale < 1 or (per_class is not None and per_class < 1):
+        raise ValueError("scale and per_class must be positive")
+    if any(record["label"] not in CLASSES for record in records):
+        raise ValueError("unknown contact sheet label")
+    cells = records if per_class is None else [
+        record for name in CLASSES
+        for record in [r for r in records if r["label"] == name][:per_class]
+    ]
+    if not cells:
+        return
+    if group_by_label:
+        titles = {"shaded": "Shaded", "empty": "Empty", "erasure_smudge": "Erasure / Smudge"}
+        width = 10 * max(190, 44 * scale + 8)
+        bands = []
+        for name in CLASSES:
+            bucket = [record for record in cells if record["label"] == name]
+            header = np.full((52, width, 3), 240, np.uint8)
+            cv2.putText(
+                header, f"{titles[name]} ({len(bucket)} crops)", (12, 34),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 1, cv2.LINE_AA,
+            )
+            bands.append(header)
+            if bucket:
+                bands.append(_contact_sheet_image(bucket, scale))
+        image = np.concatenate(bands, axis=0)
+    else:
+        image = _contact_sheet_image(cells, scale)
+    _write_qa_image(path, image)
+
+
 def contact_sheet_pages(
     records: list[dict], path: Path, *, page_size: int = 80, scale: int = 4,
 ) -> list[Path]:
-    """All records once, in extraction order; overview remains a separate artifact."""
+    """Optional paginated copies of all records, in the same extraction order."""
     if page_size < 1 or scale < 1:
         raise ValueError("page_size and scale must be positive")
     pages = []
-    cell_w, cell_h = max(190, 44 * scale + 8), 44 * scale + 44
     path.parent.mkdir(parents=True, exist_ok=True)
     for start in range(0, len(records), page_size):
-        batch = records[start:start + page_size]
-        image = np.full((((len(batch) + 9) // 10) * cell_h, 10 * cell_w, 3), 255, np.uint8)
-        for index, record in enumerate(batch):
-            row, column = divmod(index, 10)
-            x, y = column * cell_w + 4, row * cell_h + 4
-            crop = cv2.resize(record["image"], (44 * scale, 44 * scale), interpolation=cv2.INTER_NEAREST)
-            image[y:y + 44 * scale, x:x + 44 * scale] = cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
-            for line, caption in enumerate((
-                f"{record['section']}/{record['item']}/{record['letter']}", record["label"],
-            )):
-                cv2.putText(image, caption, (x, y + 44 * scale + 14 + 15 * line),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 1, cv2.LINE_AA)
         output = path.with_name(f"{path.stem}_p{len(pages) + 1:03d}{path.suffix}")
-        if not cv2.imwrite(str(output), image):
-            raise OSError(f"could not write QA page {output}")
+        _write_qa_image(output, _contact_sheet_image(records[start:start + page_size], scale))
         pages.append(output)
     return pages
-
-
-def contact_sheet(records: list[dict], path: Path, per_class: int = 40, scale: int = 4) -> None:
-    cells = []
-    for name in CLASSES:
-        bucket = [r for r in records if r["label"] == name][:per_class]
-        cells.extend(bucket)
-    if not cells:
-        return
-
-    cell_w = 44 * scale + 8
-    cell_h = 44 * scale + 26
-    columns = 10
-    rows = (len(cells) + columns - 1) // columns
-    sheet = np.full((rows * cell_h, columns * cell_w, 3), 255, dtype=np.uint8)
-
-    for index, record in enumerate(cells):
-        r, c = divmod(index, columns)
-        big = cv2.resize(record["image"], (44 * scale, 44 * scale), interpolation=cv2.INTER_NEAREST)
-        big = cv2.cvtColor(big, cv2.COLOR_GRAY2BGR)
-        ox, oy = c * cell_w + 4, r * cell_h + 4
-        sheet[oy : oy + big.shape[0], ox : ox + big.shape[1]] = big
-        cv2.putText(sheet, record["label"][:9], (ox, oy + big.shape[0] + 16),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 1, cv2.LINE_AA)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(path), sheet)
 
 
 def overlay(
@@ -376,11 +412,8 @@ def main() -> None:
     preview.add_argument("--dataset", type=Path, default=ROOT / "dataset")
     preview.add_argument("--sheet-id", default=None)
     preview.add_argument(
-        "--disable-refinement-section",
-        action="append",
-        default=[],
-        metavar="SECTION",
-        help="use registered template centers for this section (repeatable)",
+        "--contact-sheet-pages", action="store_true",
+        help="also write optional 80-crop QA pages; the default is one complete contact sheet",
     )
 
     label = sub.add_parser("label")
@@ -390,13 +423,6 @@ def main() -> None:
     label.add_argument("--dataset", type=Path, default=ROOT / "dataset")
     label.add_argument("--split", choices=("train", "val", "test"), required=True)
     label.add_argument("--sheet-id", default=None)
-    label.add_argument(
-        "--disable-refinement-section",
-        action="append",
-        default=[],
-        metavar="SECTION",
-        help="use registered template centers for this section (repeatable)",
-    )
     for command in (preview, label):
         command.add_argument("--require-complete", action="store_true")
         command.add_argument("--extraction-mode", choices=("automatic", "reviewed"), default="reviewed")
@@ -421,16 +447,6 @@ def main() -> None:
         f"rows={lattice['matched_rows']}/{lattice['expected_rows']} "
         f"rings={lattice['ring_matches']}/{lattice['expected_bubbles']}"
     )
-    disabled = set(args.disable_refinement_section)
-    unknown = disabled.difference(offsets)
-    if unknown:
-        parser.error(
-            "unknown refinement section(s): " + ", ".join(sorted(unknown))
-        )
-    for section_name in disabled:
-        offsets.pop(section_name)
-    if disabled:
-        print("refinement fallback:", ", ".join(sorted(disabled)))
     records, actual_mode, sections = prepare_crops(
         warped, template, truth, offsets, extraction_mode=args.extraction_mode,
     )
@@ -451,8 +467,10 @@ def main() -> None:
         counts = write_crops(records, out_dir, sheet_id, "preview", manifest, provenance_entry)
         print("classes:", counts)
         contact_sheet(records, out_dir / f"_contact_sheet_{sheet_id}.png")
-        pages = contact_sheet_pages(records, out_dir / f"_contact_sheet_{sheet_id}.png")
-        print(f"all-crop QA: {len(pages)} pages; inspect every page")
+        print(f"all-crop QA: one grouped contact sheet; inspect all {len(records)} crops")
+        if args.contact_sheet_pages:
+            pages = contact_sheet_pages(records, out_dir / f"_contact_sheet_{sheet_id}.png")
+            print(f"optional paginated QA: {len(pages)} pages")
         overlay(warped, template, offsets, out_dir / f"_overlay_{sheet_id}.png", centers)
         print(f"wrote {out_dir}")
         print(f"  _manifest.csv                (sheet_id, split, class, path)")

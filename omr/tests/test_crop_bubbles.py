@@ -230,6 +230,247 @@ def test_all_crop_qa_pages_cover_410_identified_positions(tmp_path, monkeypatch)
     assert all(crop_bubbles.cv2.imread(str(path)) is not None for path in pages)
 
 
+def _contact_records():
+    template = json.loads(TEMPLATE_PATH.read_text())
+    records = []
+    for section in template["sections"]:
+        for item in range(1, section["items"] + 1):
+            for letter in "ABCDE"[:section["options"]]:
+                index = len(records)
+                records.append({
+                    "image": np.full((44, 44), index % 251, np.uint8),
+                    "label": "empty" if index < 350 else "shaded" if index < 395 else "erasure_smudge",
+                    "section": section["name"], "item": item, "letter": letter,
+                    "name": f"{section['name']}_i{item:02d}_{letter}",
+                })
+    return records
+
+
+def test_ungrouped_contact_sheet_contains_all_410_crops_and_full_captions(tmp_path, monkeypatch):
+    records = _contact_records()
+    originals = [record["image"].copy() for record in records]
+    captions = []
+    original_put_text = crop_bubbles.cv2.putText
+
+    def capture(image, text, *args):
+        captions.append(text)
+        return original_put_text(image, text, *args)
+
+    monkeypatch.setattr(crop_bubbles.cv2, "putText", capture)
+    output = tmp_path / "qa.png"
+    crop_bubbles.contact_sheet(records, output, scale=1, group_by_label=False)
+
+    image = crop_bubbles.cv2.imread(str(output))
+    assert image.shape == (41 * 88, 10 * 190, 3)
+    assert captions[::2] == [
+        f"{record['section']}/{record['item']}/{record['letter']}" for record in records
+    ]
+    assert captions[1::2] == [record["label"] for record in records]
+    assert len(set(captions[::2])) == 410
+    for index, record in enumerate(records):
+        row, column = divmod(index, 10)
+        x, y = column * 190 + 4, row * 88 + 4
+        expected = np.repeat(record["image"][:, :, None], 3, axis=2)
+        assert np.array_equal(image[y:y + 44, x:x + 44], expected)
+        assert np.array_equal(record["image"], originals[index])
+    assert sorted(tmp_path.iterdir()) == [output]
+
+
+def test_contact_sheet_sampling_requires_an_explicit_limit(tmp_path, monkeypatch):
+    captions = []
+    monkeypatch.setattr(
+        crop_bubbles.cv2, "putText",
+        lambda image, text, *args: captions.append(text),
+    )
+    crop_bubbles.contact_sheet(
+        _contact_records(), tmp_path / "sample.png", per_class=2, scale=1, group_by_label=False,
+    )
+    assert len(captions) == 12
+    assert captions[1::2] == ["shaded"] * 2 + ["empty"] * 2 + ["erasure_smudge"] * 2
+
+
+def test_grouped_contact_sheet_covers_all_crops_under_class_headers(tmp_path, monkeypatch):
+    records = _contact_records()
+    original_order = [record["name"] for record in records]
+    captions = []
+    original_put_text = crop_bubbles.cv2.putText
+
+    def capture(image, text, *args):
+        captions.append(text)
+        return original_put_text(image, text, *args)
+
+    monkeypatch.setattr(crop_bubbles.cv2, "putText", capture)
+    output = tmp_path / "grouped.png"
+    crop_bubbles.contact_sheet(records, output, scale=1)
+    image = crop_bubbles.cv2.imread(str(output))
+    expected_captions = []
+    top = 0
+    for label, title in (
+        ("shaded", "Shaded"), ("empty", "Empty"), ("erasure_smudge", "Erasure / Smudge"),
+    ):
+        bucket = [record for record in records if record["label"] == label]
+        expected_captions.append(f"{title} ({len(bucket)} crops)")
+        top += 52
+        for index, record in enumerate(bucket):
+            row, column = divmod(index, 10)
+            x, y = column * 190 + 4, top + row * 88 + 4
+            expected = np.repeat(record["image"][:, :, None], 3, axis=2)
+            assert np.array_equal(image[y:y + 44, x:x + 44], expected)
+            expected_captions.extend([
+                f"{record['section']}/{record['item']}/{record['letter']}", label,
+            ])
+        top += ((len(bucket) + 9) // 10) * 88
+    assert image.shape == (top, 1900, 3)
+    assert captions == expected_captions
+    assert len([text for text in captions if "/" in text and text != "Erasure / Smudge (15 crops)"]) == 410
+    assert [record["name"] for record in records] == original_order
+
+
+def test_grouped_contact_sheet_displays_empty_class_headers(tmp_path, monkeypatch):
+    captions = []
+    monkeypatch.setattr(
+        crop_bubbles.cv2, "putText",
+        lambda image, text, *args: captions.append(text),
+    )
+    output = tmp_path / "grouped.png"
+    crop_bubbles.contact_sheet(_contact_records()[:2], output, scale=1)
+    assert "Shaded (0 crops)" in captions
+    assert "Empty (2 crops)" in captions
+    assert "Erasure / Smudge (0 crops)" in captions
+    assert crop_bubbles.cv2.imread(str(output)).shape == (3 * 52 + 88, 1900, 3)
+
+
+def test_grouped_contact_sheet_rejects_unknown_labels_instead_of_omitting_crops(tmp_path):
+    records = _contact_records()[:1]
+    records[0]["label"] = "valid"
+    output = tmp_path / "grouped.png"
+    with pytest.raises(ValueError, match="unknown contact sheet label"):
+        crop_bubbles.contact_sheet(records, output, scale=1)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("kwargs", [{"scale": 0}, {"per_class": 0}])
+def test_contact_sheet_rejects_invalid_sizes(tmp_path, kwargs):
+    with pytest.raises(ValueError, match="positive"):
+        crop_bubbles.contact_sheet(_contact_records(), tmp_path / "qa.png", **kwargs)
+
+
+def test_contact_sheet_reports_encoding_failure(tmp_path, monkeypatch):
+    output = tmp_path / "qa.png"
+    output.write_bytes(b"previous QA image")
+    monkeypatch.setattr(crop_bubbles.cv2, "imencode", lambda *_: (False, None))
+    with pytest.raises(OSError, match="could not encode QA image"):
+        crop_bubbles.contact_sheet(_contact_records()[:1], output, scale=1)
+    assert output.read_bytes() == b"previous QA image"
+    assert list(tmp_path.iterdir()) == [output]
+
+
+def test_contact_sheet_replacement_stays_in_destination_folder(tmp_path, monkeypatch):
+    output = tmp_path / "preview" / "qa.png"
+    calls = []
+    original_replace = crop_bubbles.os.replace
+
+    def replace(source, destination):
+        source, destination = Path(source), Path(destination)
+        assert source.parent == destination.parent == output.parent
+        assert source != destination and source.is_file()
+        assert crop_bubbles.cv2.imread(str(source)) is not None
+        calls.append((source, destination))
+        original_replace(source, destination)
+
+    monkeypatch.setattr(crop_bubbles.os, "replace", replace)
+    crop_bubbles.contact_sheet(_contact_records()[:1], output, scale=1)
+    assert len(calls) == 1
+    assert crop_bubbles.cv2.imread(str(output)) is not None
+    assert list(output.parent.iterdir()) == [output]
+
+
+def test_contact_sheet_failed_replacement_preserves_old_image_and_cleans_temp(tmp_path, monkeypatch):
+    output = tmp_path / "qa.png"
+    output.write_bytes(b"previous QA image")
+
+    def fail_replace(*_):
+        raise OSError("replacement failed")
+
+    monkeypatch.setattr(crop_bubbles.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="replacement failed"):
+        crop_bubbles.contact_sheet(_contact_records()[:1], output, scale=1)
+    assert output.read_bytes() == b"previous QA image"
+    assert list(tmp_path.iterdir()) == [output]
+
+
+def test_qa_image_regeneration_preserves_pixels_without_temp_residue(tmp_path):
+    output = tmp_path / "qa.png"
+    first = np.full((44, 44, 3), 20, np.uint8)
+    second = np.full((44, 44, 3), 200, np.uint8)
+    crop_bubbles._write_qa_image(output, first)
+    assert np.array_equal(crop_bubbles.cv2.imread(str(output)), first)
+    crop_bubbles._write_qa_image(output, second)
+    assert np.array_equal(crop_bubbles.cv2.imread(str(output)), second)
+    assert list(tmp_path.iterdir()) == [output]
+
+
+def test_qa_image_temp_collision_does_not_delete_existing_files(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    output = tmp_path / "qa.png"
+    output.write_bytes(b"previous QA image")
+    collision = tmp_path / ".qa-fixed.tmp"
+    collision.write_bytes(b"unrelated existing file")
+    monkeypatch.setattr(crop_bubbles, "uuid4", lambda: SimpleNamespace(hex="fixed"))
+    with pytest.raises(FileExistsError):
+        crop_bubbles._write_qa_image(output, np.zeros((44, 44, 3), np.uint8))
+    assert output.read_bytes() == b"previous QA image"
+    assert collision.read_bytes() == b"unrelated existing file"
+
+
+def test_empty_contact_sheet_does_not_write_an_image(tmp_path):
+    output = tmp_path / "qa.png"
+    crop_bubbles.contact_sheet([], output)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("paginated", [False, True])
+def test_preview_defaults_to_one_complete_contact_sheet(tmp_path, monkeypatch, capsys, paginated):
+    image_path, truth_path = tmp_path / "sheet_099.jpg", tmp_path / "sheet_099.json"
+    image_path.write_bytes(b"synthetic image; registration is stubbed")
+    truth_path.write_text(json.dumps({"sheet_id": "sheet_099", "items": []}))
+    records = _contact_records()
+    calls = []
+    args = [
+        "crop_bubbles.py", "preview", "--image", str(image_path),
+        "--truth", str(truth_path), "--dataset", str(tmp_path),
+    ]
+    if paginated:
+        args.append("--contact-sheet-pages")
+    monkeypatch.setattr(crop_bubbles.sys, "argv", args)
+    monkeypatch.setattr(
+        crop_bubbles, "register_file",
+        lambda *_: (np.zeros((1, 1, 3), np.uint8), {"method": "sift", "matches": 100, "inliers": 100}),
+    )
+    monkeypatch.setattr(crop_bubbles, "refine_lattice", lambda *_: (
+        {}, {"quality": "good", "matched_rows": 100, "expected_rows": 100,
+             "ring_matches": 410, "expected_bubbles": 410},
+    ))
+    monkeypatch.setattr(crop_bubbles, "prepare_crops", lambda *args, **kwargs: (records, "automatic", []))
+    monkeypatch.setattr(crop_bubbles, "write_crops", lambda *args: {"empty": 350, "shaded": 45, "erasure_smudge": 15})
+    monkeypatch.setattr(crop_bubbles, "contact_sheet", lambda rows, path: calls.append(("single", len(rows), path.name)))
+
+    def pages(rows, path):
+        calls.append(("pages", len(rows), path.name))
+        return [path.with_name(f"{path.stem}_p{page:03d}.png") for page in range(1, 7)]
+
+    monkeypatch.setattr(crop_bubbles, "contact_sheet_pages", pages)
+    monkeypatch.setattr(crop_bubbles, "overlay", lambda *_: None)
+    crop_bubbles.main()
+    assert calls == [
+        ("single", 410, "_contact_sheet_sheet_099.png"),
+    ] + ([("pages", 410, "_contact_sheet_sheet_099.png")] if paginated else [])
+    output = capsys.readouterr().out
+    assert "one grouped contact sheet; inspect all 410 crops" in output
+    assert ("optional paginated QA: 6 pages" in output) == paginated
+
+
 def test_automatic_crop_mode_ignores_reviewed_geometry():
     template = json.loads(TEMPLATE_PATH.read_text())
     warped = np.tile(np.arange(2404, dtype=np.uint8), (3328, 1))

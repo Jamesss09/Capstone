@@ -20,10 +20,13 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--provenance", type=Path)
     parser.add_argument("--allow-legacy-provenance", action="store_true")
+    parser.add_argument("--init-checkpoint", type=Path)
+    parser.add_argument("--init-model-card", type=Path)
     args = parser.parse_args()
     result = train_candidate(
         load_training_config(args.config), args.manifest, args.output_dir,
         provenance=args.provenance, allow_legacy_provenance=args.allow_legacy_provenance,
+        init_checkpoint=args.init_checkpoint, init_model_card=args.init_model_card,
     )
     print(json.dumps(result, indent=2))
 

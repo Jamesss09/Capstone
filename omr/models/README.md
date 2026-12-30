@@ -95,6 +95,23 @@ The new baseline is an explicitly configured experiment, **not a reconstruction 
 python tools/train_model.py --config configs/training_baseline.json --manifest dataset/crops/_manifest.csv --output-dir models/candidates/NEW_RUN
 ```
 
+For the approved single Plan A three-class candidate, use the separate
+`configs/training_plan_a_one_candidate.json` and
+`dataset/candidate_finetune_100/crops/_manifest.csv`. Pass both
+`--init-checkpoint models/final_three_class/best.pt` and
+`--init-model-card models/final_three_class/model_card.json`. The initializer
+verifies the production checkpoint digest and ordered classes before writing
+candidate output. The run starts with those weights and a **fresh** optimizer;
+its snapshot reads training and validation crops only, never test crop pixels.
+The earliest lowest validation loss selects the one saved `best.pt`.
+
+The Plan A run remains `requires_validation`. It does not produce a server-ready
+model card, select a decision threshold, change the server default, or approve
+automatic scanning. The opt-in `final_shading` item rule must be evaluated
+separately on identical automatic scans for both valid-final-answer rejection
+and genuine-multiple-mark acceptance. A new independent physical-sheet field
+gate still needs agreement before any production switch.
+
 First adjudicate labels and assign physical-sheet families to splits. Known `physical_sheet_id` and `capture_id` provenance is required by default. `--allow-legacy-provenance` is an explicit, recorded limitation, not proof of independence. Preview intake is rejected; all training classes and complete canonical 410-crop sheets are required.
 
 Defaults: CPU/seed 42, Adam 0.001, 20 epochs, batch 64, no balancing/augmentation. Optional inverse-frequency weights use training counts only. Optional bounded rotation/translation/brightness affects train only, never validation/test. The earliest minimum **global validation loss** selects `best.pt`.

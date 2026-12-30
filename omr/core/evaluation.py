@@ -1,6 +1,7 @@
 """Shared metrics for tooling; neither annotation nor test data enters recognition."""
 from __future__ import annotations
 
+from copy import deepcopy
 import torch
 from torch.nn import functional as F
 from collections import Counter
@@ -61,6 +62,27 @@ def recognized_state(item: dict) -> str:
 def marked_letter(row: dict):
     value = row.get("marked")
     return value[0] if isinstance(value, list) and len(value) == 1 else value
+
+
+def final_answer_truth(truth: dict) -> dict:
+    """Derive TMC final marks for evaluation without changing QA annotations.
+
+    With explicit ``erased``, ``marked`` records the current marks. In legacy
+    rows without that field, ``marked`` names the erased trace itself.
+    """
+    result = deepcopy(truth)
+    for row in result["items"]:
+        if row.get("state") != "erasure":
+            continue
+        if row.get("erased") is None:
+            row["state"], row["marked"] = "blank", []
+            continue
+        marked = row.get("marked") or []
+        count = len(marked) if isinstance(marked, list) else 1
+        row["state"] = "blank" if count == 0 else "valid" if count == 1 else "multi"
+        if count == 0:
+            row["marked"] = []
+    return result
 
 
 def compare_items(items: list[dict], truth: dict) -> dict:

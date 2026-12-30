@@ -141,10 +141,14 @@ def classify_bubbles(
 def decide_items(
     predictions: Sequence[BubblePrediction],
     low_confidence_threshold: float = DEFAULT_LOW_CONFIDENCE_THRESHOLD,
+    *,
+    erasure_policy: str = "invalidate",
 ) -> list[dict[str, Any]]:
-    """Convert per-bubble classes into answers and invalid-state flags."""
+    """Convert bubble classes into item states; preserve the default erasure rule."""
     if not 0 <= low_confidence_threshold <= 1:
         raise ValueError("low_confidence_threshold must be between 0 and 1")
+    if erasure_policy not in ("invalidate", "final_shading"):
+        raise ValueError("unknown erasure_policy")
 
     grouped: dict[tuple[str, int], list[BubblePrediction]] = {}
     for prediction in predictions:
@@ -163,7 +167,7 @@ def decide_items(
         flags: list[str] = []
         marked_answer: str | None = None
 
-        if smudges:
+        if smudges and erasure_policy == "invalidate":
             status = "invalid"
             flags.append("erasure")
             confidence = max(bubble.confidence for bubble in smudges)
@@ -312,15 +316,19 @@ class RecognitionService:
         batch_size: int = 128,
         low_confidence_threshold: float | None = None,
         erasure_threshold: float | None = None,
+        erasure_policy: str = "invalidate",
     ) -> None:
         if batch_size < 1:
             raise ValueError("batch_size must be at least 1")
+        if erasure_policy not in ("invalidate", "final_shading"):
+            raise ValueError("unknown erasure_policy")
 
         self.checkpoint_path = Path(checkpoint_path).resolve()
         self.model_card_path = Path(model_card_path).resolve()
         self.template_path = Path(template_path).resolve()
         self.reference_path = Path(reference_path).resolve()
         self.batch_size = batch_size
+        self.erasure_policy = erasure_policy
 
         self.model_card = verify_checkpoint_model_card(
             self.model_card_path, self.checkpoint_path
@@ -430,7 +438,7 @@ class RecognitionService:
             self.batch_size,
             erasure_threshold=erasure_cutoff,
         )
-        items = decide_items(predictions, threshold)
+        items = decide_items(predictions, threshold, erasure_policy=self.erasure_policy)
         classified_at = perf_counter()
         if len(crops) != EXPECTED_BUBBLE_COUNT or len(items) != EXPECTED_ITEM_COUNT:
             raise RecognitionError(
@@ -454,6 +462,7 @@ class RecognitionService:
             "warnings": warnings,
             "low_confidence_threshold": threshold,
             "erasure_threshold": erasure_cutoff,
+            "erasure_policy": self.erasure_policy,
             "bubble_count": len(crops),
             "item_count": len(items),
             "summary": summarize_items(items),

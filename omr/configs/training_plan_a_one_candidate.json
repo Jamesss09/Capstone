@@ -1,0 +1,10 @@
+{
+  "device": "cpu",
+  "seed": 42,
+  "epochs": 5,
+  "batch_size": 64,
+  "learning_rate": 0.0001,
+  "weight_decay": 0.0,
+  "class_balancing": "inverse_frequency",
+  "augmentation": false
+}

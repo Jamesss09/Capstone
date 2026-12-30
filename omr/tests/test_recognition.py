@@ -110,6 +110,40 @@ def test_erasure_takes_priority_over_multiple_shades():
     assert item["flags"] == ["erasure"]
 
 
+def test_opt_in_final_shading_counts_final_mark_despite_erasure_trace():
+    predictions = item_predictions(
+        1, [("empty", 0.99), ("erasure_smudge", 0.91),
+            ("shaded", 0.97), ("empty", 0.99)],
+    )
+    default = decide_items(predictions)[0]
+    final = decide_items(predictions, erasure_policy="final_shading")[0]
+    assert (default["status"], default["marked_answer"]) == ("invalid", None)
+    assert (final["status"], final["marked_answer"], final["flags"]) == (
+        "answered", "C", [],
+    )
+    assert final["bubbles"][1]["classification"] == "erasure_smudge"
+
+
+def test_opt_in_final_shading_does_not_accept_two_shades():
+    predictions = item_predictions(
+        1, [("shaded", 0.97), ("erasure_smudge", 0.91),
+            ("shaded", 0.92), ("empty", 0.99)],
+    ) + item_predictions(
+        2, [("empty", 0.99), ("erasure_smudge", 0.91),
+            ("empty", 0.99), ("empty", 0.99)],
+    )
+    multi, blank = decide_items(predictions, erasure_policy="final_shading")
+    assert (multi["status"], multi["marked_answer"], multi["flags"]) == (
+        "invalid", None, ["multi_shade"],
+    )
+    assert (blank["status"], blank["marked_answer"]) == ("blank", None)
+
+
+def test_unknown_erasure_policy_is_rejected():
+    with pytest.raises(ValueError, match="erasure_policy"):
+        decide_items(item_predictions(1, [("empty", 0.99)] * 4), erasure_policy="guess")
+
+
 def test_production_policy_requires_erasure_probability_threshold():
     below_threshold = {
         "shaded": 0.35,

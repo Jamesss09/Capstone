@@ -97,9 +97,9 @@ python tools/crop_bubbles.py preview --image dataset/raw_sheets/sheet_005.jpg --
 This SIFT-registers the sheet against `Answer_Key_Format.jpg`, adapts the per-row bubble-lattice offsets, and writes crops + QA images to `crops/preview/`.
 
 ### Step 4 — Inspect the two QA images
-- `_contact_sheet_sheet_005.png` — **label QA**: do crops visually match their labels? (shaded look filled, empty look blank, erasures look smudgy)
+- `_contact_sheet_sheet_005.png` — **complete label QA**: one scrollable image containing all 410 crops, once each, grouped under **Shaded**, **Empty**, and **Erasure / Smudge** headers with counts. Each group retains section/item/option order and every crop has position and class captions. Check that shaded crops look filled, empty crops look blank, and erasures look smudgy. Zoom in and scroll through the entire image. “Valid” is an item-level state, not a crop class; multi-mark items also contain shaded crops.
 - `_overlay_sheet_005.png` — **alignment QA**: are the red ROI circles centered on the printed bubbles?
-- `_contact_sheet_sheet_005_p001.png` through `_p006.png` — **complete label QA**: all 410 crops, once each, with section/item/option/class captions (80 per page). The original overview is only a sample; inspect all pages.
+- Optional: add `--contact-sheet-pages` to `preview` to also generate `_contact_sheet_sheet_005_p001.png` through `_p006.png` (80 crops per page). These show the same crops as the complete single image; they are not required for QA when the full single image has been inspected. Older contact sheets generated before this change may be sampled overviews; regenerate them before using them as complete QA.
 
 If anything is wrong → fix the truth JSON (or recapture) → re-run preview. Only proceed when both pass.
 

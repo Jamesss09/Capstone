@@ -17,7 +17,10 @@ import torch
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
 
-from core.bubble_model import BubbleCNN, bubble_to_tensor, file_sha256, resolve_device
+from core.bubble_model import (
+    BubbleCNN, bubble_to_tensor, file_sha256, load_bubble_model, resolve_device,
+    verify_checkpoint_model_card,
+)
 from core.dataset import BubbleDataset, CLASSES
 from core.dataset_index import dataset_fingerprint, load_manifest, load_provenance, validate_manifest
 from core.dataset_io import atomic_write
@@ -130,9 +133,12 @@ def _write_json(path: Path, document) -> None:
 def train_candidate(
     config: TrainingConfig, manifest: Path, output_dir: Path, *,
     provenance: Path | None = None, allow_legacy_provenance: bool = False,
+    init_checkpoint: Path | None = None, init_model_card: Path | None = None,
 ) -> dict:
     manifest, output = Path(manifest).resolve(), Path(output_dir).resolve()
     _check_output(output, manifest)
+    if (init_checkpoint is None) != (init_model_card is None):
+        raise ValueError("fine-tuning requires both init_checkpoint and init_model_card")
     rows = load_manifest(manifest)
     provenance_path = Path(provenance) if provenance else manifest.parent / "_provenance.json"
     provenance_document = load_provenance(provenance_path)
@@ -157,6 +163,19 @@ def train_candidate(
     if device.type == "cuda":
         torch.cuda.manual_seed_all(config.seed)
         limitations.append("Exact reproducibility across different GPU/runtime environments is not guaranteed")
+    initial_checkpoint = None
+    loaded = None
+    if init_checkpoint is not None:
+        checkpoint_path = Path(init_checkpoint).resolve()
+        card_path = Path(init_model_card).resolve()
+        card = verify_checkpoint_model_card(card_path, checkpoint_path)
+        loaded = load_bubble_model(checkpoint_path, device=device)
+        if loaded.classes != tuple(CLASSES) or card.get("classes") != list(CLASSES):
+            raise ValueError("initial checkpoint and model card classes must match training class order")
+        initial_checkpoint = {
+            "path": str(checkpoint_path), "sha256": loaded.checkpoint_sha256,
+            "model_card": str(card_path), "model_card_sha256": file_sha256(card_path),
+        }
     rng = np.random.default_rng(config.seed)
     transform = (lambda image: augment_bubble(image, config, rng)) if config.augmentation else None
     train = BubbleDataset(manifest, split="train", transform=transform, provenance=provenance_path)
@@ -166,7 +185,7 @@ def train_candidate(
     val_loader = DataLoader(validation, batch_size=config.batch_size, shuffle=False, num_workers=0)
     class_weights = [len(train) / (3 * counts[name]) for name in CLASSES] if config.class_balancing == "inverse_frequency" else None
     weights = torch.tensor(class_weights, device=device, dtype=torch.float32) if class_weights else None
-    model = BubbleCNN(3).to(device)
+    model = loaded.model if loaded is not None else BubbleCNN(3).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay)
     metadata = {
         "command": sys.argv, "manifest": str(manifest), "output_dir": str(output),
@@ -176,6 +195,8 @@ def train_candidate(
         "class_counts": counts, "class_weights": class_weights,
         "selection_rule": "earliest minimum global validation loss",
         "test_content_inspected": False, "allow_legacy_provenance": allow_legacy_provenance,
+        "training_mode": "fine_tune" if initial_checkpoint is not None else "from_scratch",
+        "initial_checkpoint": initial_checkpoint,
         "limitations": limitations,
     }
     # Recheck after all preflight work; no existing files may be replaced.
@@ -219,6 +240,7 @@ def train_candidate(
         "best_epoch": best_epoch, "validation_loss": best_loss, "class_weights": class_weights,
         "manifest_sha256": snapshot["manifest_sha256"], "content_sha256": snapshot["content_sha256"],
         "limitations": limitations, "production_promoted": False,
+        "training_mode": metadata["training_mode"], "initial_checkpoint": initial_checkpoint,
     }
     _write_json(output / "candidate.json", candidate)
     return candidate

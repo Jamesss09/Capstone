@@ -8,6 +8,48 @@ import pytest
 from data_helpers import add_sheet, StubService
 
 
+def test_final_answer_truth_preserves_annotations_and_distinguishes_legacy_erasure():
+    from core.evaluation import compare_items, final_answer_truth
+
+    truth = {"sheet_id": "example", "items": [
+        {"section": "math", "item": 1, "state": "erasure", "marked": "C", "erased": "A"},
+        {"section": "math", "item": 2, "state": "erasure", "marked": [], "erased": "B"},
+        {"section": "math", "item": 3, "state": "erasure", "marked": ["A", "C"], "erased": "B"},
+        {"section": "math", "item": 4, "state": "erasure", "marked": "B"},
+    ]}
+    final = final_answer_truth(truth)
+    assert [row["state"] for row in final["items"]] == ["valid", "blank", "multi", "blank"]
+    assert [row["state"] for row in truth["items"]] == ["erasure"] * 4
+    items = [
+        {"section": "math", "item_number": 1, "status": "answered", "flags": [], "marked_answer": "C"},
+        {"section": "math", "item_number": 2, "status": "blank", "flags": [], "marked_answer": None},
+        {"section": "math", "item_number": 3, "status": "invalid", "flags": ["multi_shade"], "marked_answer": None},
+        {"section": "math", "item_number": 4, "status": "blank", "flags": [], "marked_answer": None},
+    ]
+    assert compare_items(items, final)["exact_correct"] == 4
+
+
+def test_final_mark_pipeline_reports_two_critical_errors_separately(tmp_path):
+    from tools.validate_pipeline import evaluate_pipeline
+
+    truth, run = add_sheet(tmp_path, "s1")
+    truth["items"][0].update(state="multi", marked=["A", "C"])
+    truth["items"][1].update(state="erasure", marked="C", erased="A")
+    (tmp_path / "raw/s1.json").write_text(json.dumps(truth), encoding="utf-8")
+
+    result = evaluate_pipeline(
+        tmp_path / "raw", tmp_path / "_manifest.csv",
+        service=StubService(run), truth_policy="final_mark",
+    )
+    assert result["truth_policy"] == "final_mark"
+    assert result["capture_acceptance"] == {"attempted": 1, "accepted": 1, "rejected": 0}
+    assert result["critical_errors"] == {
+        "valid_total": 1, "valid_rejected_or_wrong": 1,
+        "erased_reshaded_total": 1, "erased_reshaded_rejected_or_wrong": 1,
+        "multiple_total": 1, "multiple_accepted": 1,
+    }
+
+
 def test_explicit_invalid_truth_state_is_supported():
     assert _truth_state({"marked": "A", "state": "invalid"}) == "invalid"
 
