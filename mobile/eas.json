@@ -6,6 +6,7 @@
   },
   "build": {
     "preview": {
+      "autoIncrement": true,
       "distribution": "internal",
       "environment": "preview",
       "env": { "EXPO_PUBLIC_SCANNER_PREVIEW": "true" },
