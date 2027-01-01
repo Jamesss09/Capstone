@@ -2,7 +2,7 @@ import { fetch as expoFetch } from 'expo/fetch';
 import { type File } from 'expo-file-system';
 import { waitFor } from '@testing-library/react-native';
 
-import { ApiError, apiRequest, apiUploadFile, configureApiAuth } from '@/lib/api';
+import { ApiError, apiRequest, apiUploadFile, checkTunnel, configureApiAuth } from '@/lib/api';
 
 jest.mock('expo/fetch', () => ({
   fetch: jest.fn(),
@@ -26,6 +26,21 @@ describe('mobile API session handling', () => {
   afterEach(() => {
     cleanupAuth?.();
     cleanupAuth = null;
+  });
+
+  test('probes only a Quick Tunnel without sending credentials', async () => {
+    for (const url of ['http://demo.trycloudflare.com', 'https://demo.trycloudflare.com@other.org',
+      'demo.trycloudflare.com/api?token=abc', 'demo.trycloudflare.com.other.org']) {
+      await expect(checkTunnel(url)).rejects.toThrow();
+    }
+    expect(expoFetch).not.toHaveBeenCalled();
+    const response = jsonResponse(401, { message: 'Unauthenticated.' });
+    jest.mocked(expoFetch).mockResolvedValue(response);
+    await expect(checkTunnel('demo.trycloudflare.com')).rejects.toThrow();
+    Object.assign(response, { headers: { get: () => '1' } });
+    await expect(checkTunnel('https://demo.trycloudflare.com/api/')).resolves.toBe('https://demo.trycloudflare.com/api');
+    expect(expoFetch).toHaveBeenLastCalledWith('https://demo.trycloudflare.com/api/me',
+      expect.objectContaining({ credentials: 'omit', headers: { Accept: 'application/json' } }));
   });
 
   test('refreshes an expired access token and retries the request once', async () => {

@@ -13,12 +13,17 @@ import { Platform } from 'react-native';
 
 import {
   ApiError,
+  API_URL,
+  checkTunnel,
+  preview,
+  activatePreviewServer,
   apiRequest,
   configureApiAuth,
   type MobileTokenResponse,
 } from '@/lib/api';
 
-const SESSION_KEY = 'code-nexus.staff-session';
+const SESSION_KEY = preview ? 'code-nexus.preview-session' : 'code-nexus.staff-session';
+const SERVER_KEY = 'code-nexus.preview-server';
 
 export type AuthUser = {
   id: number;
@@ -31,6 +36,7 @@ export type AuthUser = {
 };
 
 type Session = {
+  server?: string;
   token: string;
   expiresAt: string | null;
   refreshToken: string;
@@ -45,6 +51,7 @@ type AuthContextValue = {
   isRestoring: boolean;
   signIn: (login: string, password: string, remember: boolean) => Promise<void>;
   signOut: () => Promise<void>;
+  connectServer: (input: string) => Promise<string>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -62,6 +69,7 @@ function isStoredSession(value: unknown): value is Session {
 
   return (
     typeof session.token === 'string' &&
+    (!preview || (!!API_URL && session.server === API_URL)) &&
     (session.expiresAt === null || typeof session.expiresAt === 'string') &&
     typeof session.refreshToken === 'string' &&
     typeof session.refreshExpiresAt === 'string' &&
@@ -118,6 +126,7 @@ function sessionFromResponse(
 ): Session {
   return {
     token: response.token,
+    ...(preview ? { server: API_URL } : {}),
     expiresAt: response.expires_at,
     refreshToken: response.refresh_token,
     refreshExpiresAt: response.refresh_expires_at,
@@ -148,7 +157,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       body: JSON.stringify({ refresh_token: current.refreshToken }),
     });
 
-    if (response.user.role !== 'Staff') {
+    if (current !== sessionRef.current || response.user.role !== 'Staff') {
       return null;
     }
 
@@ -170,6 +179,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
     async function restore() {
       try {
+        if (preview) {
+          const address = await SecureStore.getItemAsync(SERVER_KEY);
+          if (!address) return;
+          activatePreviewServer(address);
+        }
         const stored = await loadStoredSession();
         if (!stored || hasExpired(stored.refreshExpiresAt)) {
           await commitSession(null);
@@ -214,8 +228,19 @@ export function AuthProvider({ children }: PropsWithChildren) {
     };
   }, [commitSession, refreshCurrentSession]);
 
+  const connectServer = useCallback(async (input: string) => {
+    if (!preview || sessionRef.current) throw new Error('Sign out before changing servers.');
+    const url = await checkTunnel(input);
+    if (sessionRef.current) throw new Error('Sign out before changing servers.');
+    await commitSession(null);
+    await SecureStore.setItemAsync(SERVER_KEY, url);
+    activatePreviewServer(url);
+    return url;
+  }, [commitSession]);
+
   const signIn = useCallback(
     async (login: string, password: string, remember: boolean) => {
+      if (preview && !API_URL) throw new Error('Connect to your scanner server first.');
       const response = await apiRequest<MobileTokenResponse<AuthUser>>('/login', {
         method: 'POST',
         body: JSON.stringify({ login, password, remember, client: 'mobile' }),
@@ -260,8 +285,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
       isRestoring,
       signIn,
       signOut,
+      connectServer,
     }),
-    [isRestoring, session, signIn, signOut],
+    [isRestoring, session, signIn, signOut, connectServer],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

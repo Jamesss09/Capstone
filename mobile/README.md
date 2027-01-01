@@ -29,7 +29,28 @@ when prompted. The Capture screen provides a live camera preview, framing guide,
 and temporary photo capture. Live brightness and sheet-alignment analysis will
 be added later with the Android development build.
 
-## API configuration
+## Preview APK with a laptop backend
+
+From the repository root, with Docker Desktop, Node and `cloudflared` installed:
+
+```powershell
+docker compose up -d --wait
+node mobile/preview-tunnel.mjs
+```
+
+Keep this terminal open. Copy the `https://….trycloudflare.com` address it
+prints. In the preview APK tap **Test and save server**, then sign in with a
+development Staff account. Use a test applicant and upload a sheet or take a
+photo. Check the result against the paper; a rejected scan should offer
+recapture. Stop sharing with Ctrl+C. The tunnel is public while running.
+
+After restarting the tunnel, sign out and tap **Change server** to enter
+the new address. Use only the URL printed by this script. It proxies scanner
+routes to Laravel on port 8000 and marks the unauthenticated `/api/me`
+response for the connection check. A bare tunnel to port 8000 will not pass.
+The preview build stores the server separately from production sessions.
+
+## API configuration (Expo Go and production)
 
 Copy `.env.example` to `.env.local` and set the Laravel API base URL:
 

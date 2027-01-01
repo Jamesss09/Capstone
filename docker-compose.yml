@@ -56,6 +56,10 @@ services:
     container_name: code-nexus-omr
     restart: unless-stopped
     environment:
+      OMR_MODEL: ${OMR_MODEL:-binary_improved}
+      # Return large OpenCV allocations between full-resolution scans.
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "131072"
       OMR_OPENCV_THREADS: ${OMR_OPENCV_THREADS:-8}
       OMR_TORCH_THREADS: ${OMR_TORCH_THREADS:-4}
     volumes:

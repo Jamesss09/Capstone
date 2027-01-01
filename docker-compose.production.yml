@@ -23,6 +23,7 @@ services:
       dockerfile: ../docker/omr/Dockerfile
     restart: unless-stopped
     environment:
+      OMR_MODEL: final_three_class
       OMR_OPENCV_THREADS: ${OMR_OPENCV_THREADS:-8}
       OMR_TORCH_THREADS: ${OMR_TORCH_THREADS:-4}
     healthcheck:

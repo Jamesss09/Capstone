@@ -3,7 +3,41 @@ import { type File } from 'expo-file-system';
 
 const configuredUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
 
-export const API_URL = (configuredUrl || 'http://10.0.2.2:8000/api').replace(/\/$/, '');
+export const preview = process.env.EXPO_PUBLIC_SCANNER_PREVIEW === 'true';
+export let API_URL = preview ? '' : (configuredUrl || 'http://10.0.2.2:8000/api').replace(/\/$/, '');
+
+export function tunnelUrl(input: string): string {
+  const match = /^(?:https:\/\/)?([a-z0-9-]+\.trycloudflare\.com)(?:\/api)?\/?$/i.exec(input.trim());
+  if (!match) throw new Error('Enter the HTTPS trycloudflare.com address from your laptop.');
+  return `https://${match[1].toLowerCase()}/api`;
+}
+
+export function activatePreviewServer(url: string) {
+  if (!preview || authHandlers?.getAccessToken()) throw new Error('Server switching is unavailable.');
+  API_URL = tunnelUrl(url);
+}
+
+export async function checkTunnel(input: string) {
+  const url = tunnelUrl(input);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await expoFetch(`${url}/me`, {
+      headers: { Accept: 'application/json' },
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+    if (response.status !== 401 || response.headers.get('x-tmc-preview') !== '1' ||
+        (await response.json()).message !== 'Unauthenticated.') {
+      throw new Error();
+    }
+    return url;
+  } catch {
+    throw new Error('Cannot reach the scanner. Check Docker and the current tunnel address.');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 type ValidationErrors = Record<string, string[] | string>;
 
@@ -149,7 +183,7 @@ async function fetchJson<T>(
   try {
     response = await expoFetch(`${API_URL}${path}`, {
       ...requestOptions,
-      credentials: 'include',
+      credentials: preview ? 'omit' : 'include',
       headers: {
         Accept: 'application/json',
         ...(isMultipart ? {} : { 'Content-Type': 'application/json' }),
@@ -218,7 +252,7 @@ async function uploadFile<T>(
     // expo/fetch + FormData for a normal multipart request instead.
     response = await expoFetch(`${API_URL}${path}`, {
       method: 'POST',
-      credentials: 'include',
+      credentials: preview ? 'omit' : 'include',
       headers: {
         Accept: 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),

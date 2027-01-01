@@ -1,6 +1,7 @@
 """Code Nexus OMR API: full-sheet recognition and optional scoring."""
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from collections import OrderedDict
 from concurrent.futures import Future
@@ -22,8 +23,8 @@ import torch
 
 from core.preprocess import TEMPLATE_JSON
 from core.recognition import (
-    DEFAULT_CHECKPOINT,
-    DEFAULT_MODEL_CARD,
+    BINARY_PROFILE,
+    DEFAULT_PROFILE,
     DEFAULT_REFERENCE,
     RecognitionError,
     RecognitionService,
@@ -135,8 +136,9 @@ def get_recognition_service() -> RecognitionService:
     """Load verified model and template artifacts once per service process."""
     configure_runtime()
     return RecognitionService(
-        checkpoint_path=_environment_path("OMR_CHECKPOINT", DEFAULT_CHECKPOINT),
-        model_card_path=_environment_path("OMR_MODEL_CARD", DEFAULT_MODEL_CARD),
+        model_profile=os.getenv("OMR_MODEL", DEFAULT_PROFILE),
+        checkpoint_path=os.getenv("OMR_CHECKPOINT") or None,
+        model_card_path=os.getenv("OMR_MODEL_CARD") or None,
         template_path=_environment_path("OMR_TEMPLATE", TEMPLATE_JSON),
         reference_path=_environment_path("OMR_REFERENCE", DEFAULT_REFERENCE),
         device=os.getenv("OMR_DEVICE", "cpu"),
@@ -160,6 +162,9 @@ async def lifespan(application: FastAPI):
     if callable(warmup):
         await run_in_threadpool(warmup)
     application.state.model_loaded = True
+    application.state.scan_lock = asyncio.Lock()
+    application.state.model_id = getattr(service, "model_card", {}).get("model_id")
+    application.state.erasure_detection_enabled = getattr(service, "erasure_detection_enabled", None)
     application.state.warmup_ms = round((perf_counter() - started) * 1000, 2)
     yield
 
@@ -174,6 +179,8 @@ def health():
         "status": "ok",
         "service": "code-nexus-omr",
         "model_loaded": bool(getattr(app.state, "model_loaded", False)),
+        "model_id": getattr(app.state, "model_id", None),
+        "erasure_detection_enabled": getattr(app.state, "erasure_detection_enabled", None),
         "warmup_ms": getattr(app.state, "warmup_ms", None),
         **runtime,
     }
@@ -185,7 +192,17 @@ def sheet_config():
     return {"sections": SHEET_SECTIONS, "option_counts": OPTION_COUNTS}
 
 
-@app.post("/recognize")
+async def scan_slot(service: RecognitionService = Depends(get_recognition_service)):
+    # Two full-resolution SIFT pyramids can exhaust the development container.
+    # Wait before decoding, without blocking health checks or the event loop.
+    if getattr(service, "model_profile", None) == BINARY_PROFILE:
+        async with app.state.scan_lock:
+            yield
+    else:
+        yield
+
+
+@app.post("/recognize", dependencies=[Depends(scan_slot, scope="function")])
 async def recognize(
     file: UploadFile = File(...),
     answer_key: str | None = Form(default=None),

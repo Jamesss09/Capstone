@@ -181,6 +181,14 @@ def test_capture_quality_requires_sift_and_reliable_lattice_coverage():
         "quality": "good",
         "row_coverage": 0.90,
         "ring_coverage": 0.75,
+        "sections": {
+            "aptitude": {"expected_bubbles": 40},
+        },
+        "alignment_residuals": {
+            "sections": {
+                "aptitude": {"matched_unique_rings": 40, "residual_p95_px": 4.0},
+            },
+        },
     }
     assert capture_quality_warnings({"method": "sift"}, good_lattice) == []
 
@@ -192,6 +200,30 @@ def test_capture_quality_requires_sift_and_reliable_lattice_coverage():
             {"method": "sift"},
             {"quality": "degraded", "row_coverage": 0.79, "ring_coverage": 0.69},
         )
+
+
+def test_capture_quality_rejects_local_ring_loss_despite_good_global_coverage():
+    lattice = {
+        "quality": "good", "row_coverage": 0.93, "ring_coverage": 359 / 410,
+        "sections": {"aptitude": {"expected_bubbles": 40}},
+        "alignment_residuals": {"sections": {
+            "aptitude": {"matched_unique_rings": 17, "residual_p95_px": 8.0},
+        }},
+    }
+    with pytest.raises(RecognitionError, match="aptitude"):
+        capture_quality_warnings({"method": "sift"}, lattice)
+
+
+def test_capture_quality_rejects_local_drift_even_when_all_rings_are_matched():
+    lattice = {
+        "quality": "good", "row_coverage": 1.0, "ring_coverage": 1.0,
+        "sections": {"math": {"expected_bubbles": 120}},
+        "alignment_residuals": {"sections": {
+            "math": {"matched_unique_rings": 120, "residual_p95_px": 24.0},
+        }},
+    }
+    with pytest.raises(RecognitionError, match="math"):
+        capture_quality_warnings({"method": "sift"}, lattice)
 
 
 def test_pipeline_artifact_hashes_detect_changed_reference(tmp_path: Path):
@@ -235,3 +267,54 @@ def test_production_report_preserves_alignment_diagnostics(monkeypatch):
     assert report["lattice"]["alignment_residuals"]["matched_unique_rings"] == 410
     assert report["lattice"]["alignment_residuals"]["residual_p95_px"] < 1e-6
     assert report["bubble_count"] == 410
+
+
+def test_binary_alignment_recovers_drifting_section_and_rejects_missing_rows(monkeypatch):
+    import core.extract as extract
+    from core.recognition import RecognitionService
+
+    service = RecognitionService(model_profile="binary_improved")
+    circles = []
+    for section in service.template["sections"]:
+        for n in range(1, section["items"] + 1):
+            for option in range(section["options"]):
+                x, y = extract.template_center(section, n, option)
+                if section["name"] == "math":
+                    x += 2 * (n - 1)
+                circles.append((x, y, 18.))
+    rings = np.array(circles)
+    monkeypatch.setattr(extract, "detect_bubble_rings", lambda _: rings)
+    registration = {"method": "sift"}
+    _, old = extract.refine_lattice(service.reference, service.template)
+    with pytest.raises(RecognitionError, match="math"):
+        capture_quality_warnings(registration, old)
+    crops, lattice = service._aligned_crops(service.reference, registration)
+    assert lattice["tracked_sections"] == ["math"]
+    assert lattice["alignment_residuals"]["matched_unique_rings"] == 410
+    assert np.allclose([(c.center_x, c.center_y) for c in crops], rings[:, :2], atol=1)
+    with pytest.raises(RecognitionError, match="printed content"):
+        service._aligned_crops(service.reference, {"method": "quad"})
+    rings = np.delete(rings, np.s_[50:54], axis=0)
+    with pytest.raises(RecognitionError, match="recapture"):
+        service._aligned_crops(service.reference, registration)
+
+
+def test_binary_rejects_whole_row_shift_despite_good_residuals(monkeypatch):
+    import core.extract as extract
+    from core.recognition import RecognitionService
+
+    service = RecognitionService(model_profile="binary_improved")
+    rings = []
+    for section in service.template["sections"]:
+        for n in range(1, section["items"] + 1):
+            for option in range(section["options"]):
+                # All ten printed rows exist, but the fitted grid begins one
+                # row early. Nine of ten rows still match near-perfectly.
+                shift = int(section["name"] == "aptitude")
+                rings.append((*extract.template_center(section, n + shift, option), 18.))
+    monkeypatch.setattr(extract, "detect_bubble_rings", lambda _: np.array(rings))
+    registration = {"method": "sift"}
+    _, lattice = extract.refine_lattice(service.reference, service.template)
+    assert capture_quality_warnings(registration, lattice) == []
+    with pytest.raises(RecognitionError, match="aptitude.*recapture"):
+        service._aligned_crops(service.reference, registration)

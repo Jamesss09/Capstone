@@ -15,6 +15,7 @@ from core.bubble_model import (
     bubble_to_tensor,
     file_sha256,
     load_bubble_model,
+    load_model_card,
     verify_checkpoint_model_card,
 )
 from core.extract import (
@@ -24,6 +25,7 @@ from core.extract import (
     extract_bubbles,
     load_template,
     refine_lattice,
+    track_sections,
 )
 from core.preprocess import SheetRegistrar, TEMPLATE_JSON
 from core.scoring import normalize_answer_key, score_items
@@ -35,11 +37,16 @@ DEFAULT_REFERENCE = TEMPLATE_JSON.parent / "Answer_Key_Format.jpg"
 DEFAULT_LOW_CONFIDENCE_THRESHOLD = 0.80
 DEFAULT_ERASURE_THRESHOLD = 0.80
 REQUIRED_CLASSES = ("shaded", "empty", "erasure_smudge")
+BINARY_CLASSES = ("shaded", "empty")
+DEFAULT_PROFILE = "final_three_class"
+BINARY_PROFILE = "binary_improved"
 CAPTURE_QUALITY_LONG_SIDE = 1200
 MIN_BRIGHT_PIXEL_PERCENTILE = 120.0
 MIN_FOCUS_SCORE = 100.0
 MIN_LATTICE_ROW_COVERAGE = 0.80
 MIN_LATTICE_RING_COVERAGE = 0.70
+MIN_SECTION_UNIQUE_RING_COVERAGE = 0.80
+MAX_SECTION_RING_RESIDUAL_P95_PX = 11.0  # One quarter of the 44-pixel crop.
 
 
 class RecognitionError(ValueError):
@@ -100,7 +107,7 @@ def classify_bubbles(
     batch_size: int = 128,
     erasure_threshold: float = DEFAULT_ERASURE_THRESHOLD,
 ) -> list[BubblePrediction]:
-    """Classify crops using the validation-calibrated erasure threshold."""
+    """Classify crops using the decision rule for the loaded class set."""
     if not crops:
         raise RecognitionError("no bubble crops were provided")
     if batch_size < 1:
@@ -124,9 +131,13 @@ def classify_bubbles(
                 class_probabilities = {
                     name: float(row[index]) for index, name in enumerate(loaded.classes)
                 }
-                class_name, confidence = select_bubble_class(
-                    class_probabilities, erasure_threshold
-                )
+                if loaded.classes == BINARY_CLASSES:
+                    class_name = "shaded" if class_probabilities["shaded"] >= 0.5 else "empty"
+                    confidence = class_probabilities[class_name]
+                else:
+                    class_name, confidence = select_bubble_class(
+                        class_probabilities, erasure_threshold
+                    )
                 predictions.append(
                     BubblePrediction(
                         crop=crop,
@@ -253,10 +264,10 @@ def validate_capture_image_quality(quality: dict[str, float]) -> None:
         )
 
 
-def capture_quality_warnings(
+def _unreliable_sections(
     registration: dict[str, Any], lattice: dict[str, Any]
 ) -> list[str]:
-    """Reject registration or lattice alignment that cannot support safe scoring."""
+    """Reject global failures before considering local section recovery."""
     if registration.get("method") != "sift":
         raise RecognitionError(
             "capture quality is too low: printed content could not be aligned reliably; "
@@ -273,6 +284,43 @@ def capture_quality_warnings(
         raise RecognitionError(
             "capture quality is too low: printed bubble rows could not be aligned reliably; "
             "flatten the sheet, improve lighting, and recapture"
+        )
+    sections = lattice.get("sections")
+    residuals = lattice.get("alignment_residuals", {}).get("sections")
+    if not isinstance(sections, dict) or not isinstance(residuals, dict) or not sections:
+        raise RecognitionError(
+            "capture quality is too low: printed bubble alignment diagnostics are missing; recapture"
+        )
+    unreliable = []
+    for name, section in sections.items():
+        summary = residuals.get(name)
+        expected = section.get("expected_bubbles")
+        if not isinstance(summary, dict) or not isinstance(expected, int) or expected <= 0:
+            raise RecognitionError(
+                f"capture quality is too low: printed bubble alignment for {name} is unknown; recapture"
+            )
+        matches = summary.get("matched_unique_rings")
+        residual_p95 = summary.get("residual_p95_px")
+        if (
+            not isinstance(matches, int)
+            or matches / expected < MIN_SECTION_UNIQUE_RING_COVERAGE
+            or residual_p95 is None
+            or not np.isfinite(residual_p95)
+            or residual_p95 > MAX_SECTION_RING_RESIDUAL_P95_PX
+        ):
+            unreliable.append(name)
+    return unreliable
+
+
+def capture_quality_warnings(
+    registration: dict[str, Any], lattice: dict[str, Any]
+) -> list[str]:
+    """Reject registration or lattice alignment that cannot support safe scoring."""
+    unreliable = _unreliable_sections(registration, lattice)
+    if unreliable:
+        raise RecognitionError(
+            f"capture quality is too low: printed bubble alignment in {unreliable[0]} "
+            "is unreliable; flatten the sheet, improve lighting, and recapture"
         )
     return []
 
@@ -308,8 +356,8 @@ class RecognitionService:
 
     def __init__(
         self,
-        checkpoint_path: str | Path = DEFAULT_CHECKPOINT,
-        model_card_path: str | Path = DEFAULT_MODEL_CARD,
+        checkpoint_path: str | Path | None = None,
+        model_card_path: str | Path | None = None,
         template_path: str | Path = TEMPLATE_JSON,
         reference_path: str | Path = DEFAULT_REFERENCE,
         device: str = "cpu",
@@ -317,14 +365,22 @@ class RecognitionService:
         low_confidence_threshold: float | None = None,
         erasure_threshold: float | None = None,
         erasure_policy: str = "invalidate",
+        model_profile: str = DEFAULT_PROFILE,
     ) -> None:
         if batch_size < 1:
             raise ValueError("batch_size must be at least 1")
         if erasure_policy not in ("invalidate", "final_shading"):
             raise ValueError("unknown erasure_policy")
 
-        self.checkpoint_path = Path(checkpoint_path).resolve()
-        self.model_card_path = Path(model_card_path).resolve()
+        if model_profile not in (DEFAULT_PROFILE, BINARY_PROFILE):
+            raise ValueError(f"unknown OMR_MODEL: {model_profile!r}")
+        self.model_profile = model_profile
+        binary = model_profile == BINARY_PROFILE
+        if binary and (erasure_threshold is not None or erasure_policy != "invalidate"):
+            raise ValueError("binary_improved does not use erasure settings")
+        model_dir = ROOT / "models" / model_profile
+        self.checkpoint_path = Path(checkpoint_path or model_dir / "best.pt").resolve()
+        self.model_card_path = Path(model_card_path or model_dir / "model_card.json").resolve()
         self.template_path = Path(template_path).resolve()
         self.reference_path = Path(reference_path).resolve()
         self.batch_size = batch_size
@@ -333,7 +389,17 @@ class RecognitionService:
         self.model_card = verify_checkpoint_model_card(
             self.model_card_path, self.checkpoint_path
         )
-        production_decision = self.model_card.get("production_decision")
+        pipeline_card = self.model_card
+        if binary:
+            # The candidate was validated on the parent model's reference geometry.
+            pipeline_card = load_model_card(DEFAULT_MODEL_CARD)
+            if (
+                self.model_card.get("model_id") != BINARY_PROFILE
+                or self.model_card.get("initial_checkpoint_sha256") != pipeline_card["checkpoint_sha256"]
+                or self.model_card.get("input") != pipeline_card.get("input")
+            ):
+                raise ValueError("binary_improved card does not match its parent pipeline")
+        production_decision = pipeline_card.get("production_decision")
         if not isinstance(production_decision, dict):
             raise ValueError("model card is missing production_decision")
         try:
@@ -358,16 +424,18 @@ class RecognitionService:
         if not 0 <= self.erasure_threshold <= 1:
             raise ValueError("erasure_threshold must be between 0 and 1")
         self.template_sha256, self.reference_sha256 = verify_pipeline_artifacts(
-            self.model_card, self.template_path, self.reference_path
+            pipeline_card, self.template_path, self.reference_path
         )
         self.loaded_model = load_bubble_model(self.checkpoint_path, device=device)
-        if self.loaded_model.classes != REQUIRED_CLASSES:
+        required_classes = BINARY_CLASSES if binary else REQUIRED_CLASSES
+        if self.loaded_model.classes != required_classes:
             raise ValueError(
-                f"production model classes must be {REQUIRED_CLASSES!r}, "
+                f"{model_profile} model classes must be {required_classes!r}, "
                 f"got {self.loaded_model.classes!r}"
             )
         if tuple(self.model_card.get("classes", [])) != self.loaded_model.classes:
             raise ValueError("model card classes do not match checkpoint classes")
+        self.erasure_detection_enabled = "erasure_smudge" in self.loaded_model.classes
 
         self.template = load_template(self.template_path)
         self.reference = cv2.imread(str(self.reference_path), cv2.IMREAD_COLOR)
@@ -386,6 +454,28 @@ class RecognitionService:
         """Prime registration, extraction, and inference using the verified reference."""
         self.recognize(self.reference)
 
+    def _aligned_crops(self, warped: np.ndarray, registration: dict) -> tuple[list[BubbleCrop], dict]:
+        offsets, lattice = refine_lattice(warped, self.template)
+        tracked = {}
+        if self.model_profile == BINARY_PROFILE:
+            names = _unreliable_sections(registration, lattice)
+            if names:
+                try:
+                    tracked, residuals = track_sections(warped, self.template, offsets, names)
+                except (ValueError, np.linalg.LinAlgError) as exc:
+                    raise RecognitionError(
+                        f"capture quality is too low: {exc}; flatten the sheet and recapture"
+                    ) from exc
+                lattice["alignment_residuals"] = residuals
+            lattice["tracked_sections"] = names
+            for name, section in lattice["alignment_residuals"]["sections"].items():
+                if section.get("extra_printed_row"):
+                    raise RecognitionError(
+                        f"capture quality is too low: ambiguous row numbering in {name}; recapture"
+                    )
+        capture_quality_warnings(registration, lattice)
+        return extract_bubbles(warped, self.template, offsets, tracked=tracked), lattice
+
     def process(
         self,
         image: np.ndarray,
@@ -401,6 +491,9 @@ class RecognitionService:
         )
         if not 0 <= threshold <= 1:
             raise ValueError("low_confidence_threshold must be between 0 and 1")
+        binary = self.model_profile == BINARY_PROFILE
+        if binary and erasure_threshold is not None:
+            raise ValueError("binary_improved does not use an erasure threshold")
         erasure_cutoff = (
             self.erasure_threshold if erasure_threshold is None else erasure_threshold
         )
@@ -424,13 +517,12 @@ class RecognitionService:
         registered_at = perf_counter()
 
         try:
-            offsets, lattice = refine_lattice(warped, self.template)
-            crops = extract_bubbles(warped, self.template, offsets)
+            crops, lattice = self._aligned_crops(warped, registration)
+        except RecognitionError:
+            raise
         except (ValueError, cv2.error) as exc:
             raise RecognitionError(f"bubble extraction failed: {exc}") from exc
         extracted_at = perf_counter()
-
-        warnings = capture_quality_warnings(registration, lattice)
 
         predictions = classify_bubbles(
             crops,
@@ -454,15 +546,16 @@ class RecognitionService:
                 "template_sha256": self.template_sha256,
                 "reference_sha256": self.reference_sha256,
                 "classes": list(self.loaded_model.classes),
+                "erasure_detection_enabled": self.erasure_detection_enabled,
                 "device": str(next(self.loaded_model.model.parameters()).device),
             },
             "capture_quality": capture_quality,
             "registration": registration,
             "lattice": lattice,
-            "warnings": warnings,
+            "warnings": [],
             "low_confidence_threshold": threshold,
-            "erasure_threshold": erasure_cutoff,
-            "erasure_policy": self.erasure_policy,
+            "erasure_threshold": None if binary else erasure_cutoff,
+            "erasure_policy": None if binary else self.erasure_policy,
             "bubble_count": len(crops),
             "item_count": len(items),
             "summary": summarize_items(items),

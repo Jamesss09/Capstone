@@ -1,0 +1,85 @@
+{
+  "architecture": "BubbleCNN",
+  "model_id": "binary_improved",
+  "classes": [
+    "shaded",
+    "empty"
+  ],
+  "checkpoint": "best.pt",
+  "checkpoint_sha256": "736f69ebb028601538f3b51c185f4917a528a37e93c822341ca987752ea578da",
+  "dataset": {
+    "manifest_sha256": "946af74173e8698b4ac18af8b98156c3276f5b28706eacad331ff4189fe8e2eb",
+    "worksheet_sha256": "f2d6ae81dd3a881e343fe9e79dda5d7b793567bd9a776f32c5f9aed945ccb824",
+    "content_sha256": "cac26d96937bd83eb92c0f939e328db7263ebd16b5aee4f8499a4dd4b18759ea",
+    "counts": {
+      "train": [
+        7515,
+        24325
+      ],
+      "review": [
+        288,
+        202
+      ],
+      "val": [
+        1043,
+        3402
+      ]
+    },
+    "train_sheets": 79,
+    "val_sheets": 11,
+    "excluded_train": 60,
+    "reserved_test": 10
+  },
+  "initial_checkpoint_sha256": "f50aa244692c5aa1d79668be31624767a9ffca0164e999a52da3a9b277824e85",
+  "production_promoted": false,
+  "status": "offline_only",
+  "history": [
+    {
+      "epoch": 1,
+      "clear_val_errors": 112
+    },
+    {
+      "epoch": 2,
+      "clear_val_errors": 51
+    },
+    {
+      "epoch": 3,
+      "clear_val_errors": 41
+    },
+    {
+      "epoch": 4,
+      "clear_val_errors": 46
+    },
+    {
+      "epoch": 5,
+      "clear_val_errors": 41
+    },
+    {
+      "epoch": 6,
+      "clear_val_errors": 50
+    },
+    {
+      "epoch": 7,
+      "clear_val_errors": 44
+    },
+    {
+      "epoch": 8,
+      "clear_val_errors": 41
+    }
+  ],
+  "selection": "fixed final epoch; no validation tuning",
+  "seed": 42,
+  "recipe": "Verified production features, fresh head. Adam batch 64 inverse class frequency. Clear x5 at 1e-4; same optimizer x3 at 2e-5 clear + 2 copies reviewed + 128 hardest clear per class replayed once; reflected +/-1px, contrast +/-5%, brightness +/-0.03. No test pixels.",
+  "decision": "P(shaded)>=0.5; multiple shaded invalid",
+  "torch_version": "2.12.1+cpu",
+  "input": {
+    "size": [
+      44,
+      44
+    ],
+    "channels": 1,
+    "color": "grayscale",
+    "dtype": "float32",
+    "scaling": "uint8 / 255"
+  }
+}

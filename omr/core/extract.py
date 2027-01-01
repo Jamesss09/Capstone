@@ -260,8 +260,12 @@ def refined_center(
     item_number: int,
     option_index: int,
     offsets: dict[str, tuple[np.ndarray, np.ndarray]],
+    tracked: dict[str, np.ndarray] | None = None,
 ) -> tuple[float, float]:
     """Apply a section's fitted residual correction to a template center."""
+    if tracked and section["name"] in tracked:
+        x, y = tracked[section["name"]][item_number - 1, option_index]
+        return float(x), float(y)
     center_x, center_y = template_center(section, item_number, option_index)
     coefficients = offsets.get(section["name"])
     if coefficients is not None:
@@ -273,6 +277,7 @@ def refined_center(
 
 def lattice_alignment_diagnostics(
     circles: np.ndarray, template: dict, offsets: dict, *, max_distance: float = 28.0,
+    tracked: dict[str, np.ndarray] | None = None,
 ) -> dict:
     """One-to-one post-fit ring residuals; diagnostic only, never changes geometry."""
     validate_template(template)
@@ -284,7 +289,7 @@ def lattice_alignment_diagnostics(
     for section in template["sections"]:
         for number in range(1, section["items"] + 1):
             for option in range(section["options"]):
-                targets.append(refined_center(section, number, option, offsets))
+                targets.append(refined_center(section, number, option, offsets, tracked))
                 section_names.append(section["name"])
     distances = np.hypot(
         np.asarray(targets)[:, None, 0] - circles[None, :, 0],
@@ -315,17 +320,104 @@ def lattice_alignment_diagnostics(
             "residual_p95_px": float(np.percentile(residuals, 95)) if residuals else None,
             "residual_max_px": float(max(residuals)) if residuals else None,
         }
-    return {
-        **summary(list(range(len(targets)))),
-        "sections": {section["name"]: summary([i for i, name in enumerate(section_names) if name == section["name"]])
-                     for section in template["sections"]},
+    # A whole-row shift can have excellent residuals on every interior row.
+    # Check the two boundaries against rings not assigned to any section.
+    unused = circles[[i for i in range(len(circles)) if i not in used_rings], :2]
+    sections = {}
+    for section in template["sections"]:
+        name, width = section["name"], section["options"]
+        indices = [i for i, label in enumerate(section_names) if label == name]
+        sections[name] = summary(indices)
+        if section["items"] < 2:
+            continue
+        rows = np.asarray(targets)[indices].reshape(-1, width, 2)
+        for edge, neighbor in ((0, 1), (-1, -2)):
+            outside = 2 * rows[edge] - rows[neighbor]
+            nearby = np.linalg.norm(outside[:, None] - unused, axis=2) <= 19
+            if nearby.any(axis=1).sum() >= width - 1:
+                sections[name]["extra_printed_row"] = True
+    return {**summary(list(range(len(targets)))), "sections": sections}
+
+
+def _track_section(section: dict, rings: np.ndarray) -> np.ndarray:
+    """Follow printed rows from a unique first-row anchor in TMC reference pixels."""
+    count, width = section["items"], section["options"]
+    columns = np.arange(width)
+    first = np.array([template_center(section, 1, j) for j in columns])
+    # Allow a displaced first row, but never choose between competing anchors.
+    seeds = []
+    for a in rings[np.linalg.norm(rings - first[0], axis=1) < 38]:
+        adjacent = (abs(rings[:, 0] - a[0] - 60) < 13) & (abs(rings[:, 1] - a[1]) < 14)
+        for b in rings[adjacent]:
+            trial = a + columns[:, None] * (b - a)
+            if np.linalg.norm(trial.mean(0) - first.mean(0)) >= 45:
+                continue
+            distances = np.linalg.norm(trial[:, None] - rings, axis=2)
+            if distances.min(axis=1).max() < 19:
+                seeds.append(trial)
+    if len(seeds) != 1:
+        raise ExtractionError("missing or ambiguous first printed row")
+
+    rows = []
+    used = set()
+    sparse_rows = 0
+    step = np.array([0., section["dy"]])
+    design = np.column_stack([columns, np.ones(width)])
+    for _ in range(count):
+        predicted = rows[-1] + step if rows else seeds[0]
+        distances = np.linalg.norm(predicted[:, None] - rings, axis=2)
+        matched = distances.min(axis=1) <= 19
+        indices = distances.argmin(axis=1)[matched]
+        if len(indices) < 2 or len(set(indices)) != len(indices) or used.intersection(indices):
+            raise ExtractionError("missing or reused printed rings")
+        used.update(indices)
+        hits = rings[indices]
+        if len(hits) < width - 1:
+            sparse_rows += 1
+            if sparse_rows > 2:
+                raise ExtractionError("insufficient printed row support")
+            fitted = predicted + np.median(hits - predicted[matched], axis=0)
+        else:
+            sparse_rows = 0
+            fitted = design @ np.polyfit(columns[matched], hits, 1)
+        dx, dy = fitted[1] - fitted[0]
+        if not (49 < dx < 74 and abs(dy) < 14):
+            raise ExtractionError("unreliable option spacing")
+        if rows:
+            displacement = np.median(fitted - rows[-1], axis=0)
+            if not 46 < displacement[1] < 78:
+                raise ExtractionError("unreliable row spacing")
+            step = (step + displacement) / 2
+        rows.append(fitted)
+
+    # Predict each row from its neighbors so residuals aren't measured against
+    # centers fitted directly to the same row's detected rings.
+    positions = np.asarray(rows).reshape(count, -1)
+    centers = np.empty_like(positions)
+    for i in range(count):
+        distance = np.arange(count) - i
+        neighbors = (abs(distance) <= 3) & (distance != 0)
+        centers[i] = np.polyfit(distance[neighbors], positions[neighbors], 1)[1]
+    return centers.reshape(count, width, 2)
+
+
+def track_sections(warped: np.ndarray, template: dict, offsets: dict, names: list[str]):
+    """Retry only failing sections; verify unique ring matches across the entire sheet."""
+    circles = detect_bubble_rings(_to_gray(warped))
+    tracked = {
+        s["name"]: _track_section(s, circles[:, :2])
+        for s in template["sections"] if s["name"] in names
     }
+    residuals = lattice_alignment_diagnostics(circles, template, offsets, tracked=tracked)
+    return tracked, residuals
 
 
 def extract_bubbles(
     warped: np.ndarray,
     template: dict[str, Any],
     offsets: dict[str, tuple[np.ndarray, np.ndarray]] | None = None,
+    *,
+    tracked: dict[str, np.ndarray] | None = None,
 ) -> list[BubbleCrop]:
     """Extract every configured bubble, failing rather than silently skipping."""
     validate_template(template)
@@ -347,7 +439,7 @@ def extract_bubbles(
             for option_index in range(section["options"]):
                 letter = OPTION_LETTERS[option_index]
                 center_x, center_y = refined_center(
-                    section, item_number, option_index, corrections
+                    section, item_number, option_index, corrections, tracked
                 )
                 x0 = int(round(center_x)) - half
                 y0 = int(round(center_y)) - half

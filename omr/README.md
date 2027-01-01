@@ -30,6 +30,58 @@ Dependencies are pinned to the model-card-tested CPU environment. The Docker
 image installs PyTorch from the official CPU wheel index so production builds
 do not download unused CUDA libraries.
 
+### Development and production models
+
+`OMR_MODEL` selects the recognition pipeline at process startup. Development
+Compose defaults to `binary_improved`. Production Compose pins `final_three_class`,
+which is also the standalone Python default. `binary_improved` uses
+`models/binary_improved/{best.pt,model_card.json}` and verifies the template
+and reference against its parent `final_three_class/model_card.json`.
+Keep both folders available. Unset custom `OMR_CHECKPOINT`, `OMR_MODEL_CARD`
+and `OMR_ERASURE_THRESHOLD` when switching profiles.
+
+From the repository root, with Docker Desktop running, use PowerShell:
+
+```powershell
+docker compose up -d --no-deps --force-recreate --wait omr
+Invoke-RestMethod http://localhost:5005/health
+```
+
+Confirm `model_loaded` is true, `model_id` is `binary_improved`, and
+`erasure_detection_enabled` is false. Use the
+normal mobile scan flow against the **development** Laravel backend with a
+fresh upload. Existing scores are not recomputed. For local Uvicorn, set
+`$env:OMR_MODEL = "binary_improved"` before launching. To switch development
+Compose back, set `$env:OMR_MODEL = "final_three_class"` and repeat the
+`docker compose up` command above. Remove the override to restore the default.
+
+The candidate counts `P(shaded) >= 0.5` as a mark. It has no erasure class:
+`erasure_policy` and `erasure_threshold` are null in the report. A fully
+erased mark may still be counted. After global registration and coverage
+checks pass, failed sections can be retried by tracking neighboring printed
+rows. `lattice.tracked_sections` lists those sections. The same alignment
+limits apply after recovery; a failed retry requires recapture (HTTP 422).
+Use this profile for evaluation only. It cannot implement the SDD/SRS
+requirement to invalidate and persist explicitly detected erasures. A zero
+erasure count with detection disabled does not mean the sheet had no erasures.
+Laravel stores the detection capability in `recognition_metadata.model`
+for new scans. Production keeps the three-class detector and invalidation rule.
+
+Development serializes binary scans within each service process to limit
+peak memory. It also rejects an apparent extra row of printed rings outside
+a fitted section: a one-row shift can pass the usual residual checks.
+
+**Phase 8 development replay (Docker, two clients):** 7 of 11 existing
+validation photos were scored. Sheets 027, 065, 070 and 091 required
+recapture. On accepted sheets, excluding one ambiguous item and counting
+reviewed visible remnants as marks, shaded recall was 703/711 (98.87%),
+precision 703/714 (98.46%), and exact item recognition 683/699 (97.71%).
+Two visible-remnant items and one multiple were incorrectly accepted.
+Independent recalculation agreed with all 700 item scores and all seven
+weighted totals and pass/fail decisions given the recognized answers.
+These results depend on registration in this runtime and exclude rejected
+scans. They are not independent production validation.
+
 Useful endpoints:
 
 - `GET /health`

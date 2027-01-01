@@ -1,0 +1,579 @@
+{
+  "scope": "Previously examined automatic validation scans only. Development targets require correct invalid status for all multiples. No blind evaluation.",
+  "checkpoint_sha256": "736f69ebb028601538f3b51c185f4917a528a37e93c822341ca987752ea578da",
+  "template_sha256": "456c7b24ff3e0d45b905b791d16f34623ee29028bcb5009a7c263d80ea90b136",
+  "reference_sha256": "4803f44a75a55d162bdf17ab87be6564cad914cf690c100b304e49916416a481",
+  "attempted": 11,
+  "accepted": 7,
+  "rejected": 4,
+  "scan_failures": [
+    {
+      "sheet": "sheet_070",
+      "photo_sha256": "afd11259551dd31923810b625ff01c2ee87d88ebe321f2cd4efef260b80417f0",
+      "truth_sha256": "aac1502782e8b4ef90c0e8a685977a9dd288a3e7a4331b9fb993330c1386f717",
+      "reason": "capture quality is too low: printed bubble alignment in inductive is unreliable; flatten the sheet, improve lighting, and recapture"
+    },
+    {
+      "sheet": "sheet_083",
+      "photo_sha256": "dddf515647e8f9608671413032c5c36c3535deb38906e411d0b0b656111a5916",
+      "truth_sha256": "0344b47d8863bf1723b0373ff89f84b1423a7f26705a4fe60623476d725f366a",
+      "reason": "capture quality is too low: printed bubble alignment in math is unreliable; flatten the sheet, improve lighting, and recapture"
+    },
+    {
+      "sheet": "sheet_091",
+      "photo_sha256": "4db23e6c75a590d67d1578610a52cd6412ca9968b8382e46367e12b7aee024ab",
+      "truth_sha256": "c30e8fa237095277d64056e1c9c98272de0d3d9ba4591566389abc2e8b951284",
+      "reason": "capture quality is too low: printed bubble alignment in math is unreliable; flatten the sheet, improve lighting, and recapture"
+    },
+    {
+      "sheet": "sheet_100",
+      "photo_sha256": "108661c98bc30f096fb09609f95379a5da028e034ccfd4dc507972ba00ef483b",
+      "truth_sha256": "ab7c9bdf8837e52cb223ba7fc1e94798851708c285d0b598940eed73ec736cb6",
+      "reason": "capture quality is too low: printed bubble alignment in math is unreliable; flatten the sheet, improve lighting, and recapture"
+    }
+  ],
+  "per_sheet": [
+    {
+      "sheet": "sheet_020",
+      "photo_sha256": "31825e5011800de8b5541e9ec52ced851c93262036b11181d2deac75e38ff321",
+      "truth_sha256": "15f76638045e56cbb79d372044d570a3fe4bd400a33d3db5b804a8d55dd298e3",
+      "metrics": {
+        "valid": {
+          "total": 85,
+          "correct": 84,
+          "rejected": 1
+        },
+        "multi": {
+          "total": 8,
+          "correct": 7,
+          "accepted": 1
+        },
+        "blank": {
+          "total": 6,
+          "correct": 6
+        },
+        "remnant": {
+          "total": 1,
+          "correct": 1
+        }
+      }
+    },
+    {
+      "sheet": "sheet_021",
+      "photo_sha256": "71a832ee1b98944493f62b249909f2469eef16d8dd6bacadeb665b7c56420874",
+      "truth_sha256": "89b31b497fecd25091ff97a04d6e8de644e48c74cddf24a38bf94f011abdf518",
+      "metrics": {
+        "valid": {
+          "total": 72,
+          "correct": 72
+        },
+        "multi": {
+          "total": 9,
+          "correct": 9
+        },
+        "blank": {
+          "total": 13,
+          "correct": 13
+        },
+        "remnant": {
+          "total": 6,
+          "correct": 5,
+          "accepted": 1
+        }
+      }
+    },
+    {
+      "sheet": "sheet_022",
+      "photo_sha256": "4c6b3fa3a32bf17eb50996c2817d495041c4771c95e5c590ac36199e69ef5820",
+      "truth_sha256": "a9f7357955053b4c7d681806d840e478679edaf5c75f036bbcd9bb964279a24c",
+      "metrics": {
+        "valid": {
+          "total": 84,
+          "correct": 83,
+          "rejected": 1
+        },
+        "multi": {
+          "total": 8,
+          "correct": 8
+        },
+        "blank": {
+          "total": 6,
+          "correct": 6
+        },
+        "remnant": {
+          "total": 2,
+          "correct": 2
+        }
+      }
+    },
+    {
+      "sheet": "sheet_027",
+      "photo_sha256": "2a0ac2daaa9680f735396d6994bdd09074c2d238d7981f8905f97adce0a253af",
+      "truth_sha256": "61e4f3fa8f38a5751b2a70f9731bf5731c64a3bfd7165601e152a7545d024ec9",
+      "metrics": {
+        "valid": {
+          "total": 64,
+          "correct": 63,
+          "rejected": 1
+        },
+        "blank": {
+          "total": 24,
+          "correct": 22,
+          "accepted": 2
+        },
+        "multi": {
+          "total": 3,
+          "correct": 3
+        },
+        "remnant": {
+          "total": 9,
+          "correct": 9
+        }
+      }
+    },
+    {
+      "sheet": "sheet_042",
+      "photo_sha256": "d62103852604e3cba19c6f157a0f9ad1cedaa22eb8aac8535008c36e9aefd3e6",
+      "truth_sha256": "f2a5046e40afbd700025b2f169eb13ee57db742c87639851fd3c142ccbd383e8",
+      "metrics": {
+        "valid": {
+          "total": 56,
+          "correct": 56
+        },
+        "multi": {
+          "total": 8,
+          "correct": 8
+        },
+        "erased_valid": {
+          "total": 5,
+          "correct": 2,
+          "rejected": 3
+        },
+        "blank": {
+          "total": 18,
+          "correct": 18
+        },
+        "remnant": {
+          "total": 13,
+          "correct": 13
+        }
+      }
+    },
+    {
+      "sheet": "sheet_059",
+      "photo_sha256": "cfd9dc84133b22d4454eaabfc80e294af6e534b12c82327090fa7431bce6f609",
+      "truth_sha256": "47e879144845018b029d009a7574a0635db3d800a61f4a9be0e622523293e29f",
+      "metrics": {
+        "valid": {
+          "total": 72,
+          "correct": 69,
+          "rejected": 3
+        },
+        "multi": {
+          "total": 6,
+          "correct": 5,
+          "accepted": 1
+        },
+        "erased_valid": {
+          "total": 6,
+          "correct": 6
+        },
+        "blank": {
+          "total": 13,
+          "correct": 13
+        },
+        "remnant": {
+          "total": 3,
+          "correct": 1,
+          "missed_as_blank": 1,
+          "accepted": 1
+        }
+      }
+    },
+    {
+      "sheet": "sheet_065",
+      "photo_sha256": "60d24ce1183c509ed6e70aabac58790ad92524527cb41bb8599659c4fa7d8e56",
+      "truth_sha256": "294ddf14c10c70dd4efe8663be0d5341a58ea0e6a9ec3ca5ad357f81d8d9a350",
+      "metrics": {
+        "remnant": {
+          "total": 10,
+          "correct": 10
+        },
+        "valid": {
+          "total": 56,
+          "correct": 56
+        },
+        "multi": {
+          "total": 12,
+          "correct": 12
+        },
+        "blank": {
+          "total": 20,
+          "correct": 20
+        },
+        "erased_valid": {
+          "total": 2,
+          "correct": 1,
+          "rejected": 1
+        }
+      }
+    }
+  ],
+  "metrics": {
+    "valid": {
+      "total": 489,
+      "correct": 483,
+      "rejected": 6
+    },
+    "multi": {
+      "total": 54,
+      "correct": 52,
+      "accepted": 2
+    },
+    "blank": {
+      "total": 100,
+      "correct": 98,
+      "accepted": 2
+    },
+    "remnant": {
+      "total": 44,
+      "correct": 41,
+      "accepted": 2,
+      "missed_as_blank": 1
+    },
+    "erased_valid": {
+      "total": 13,
+      "correct": 9,
+      "rejected": 4
+    }
+  },
+  "errors": [
+    {
+      "sheet": "sheet_020",
+      "section": "inductive",
+      "item": 8,
+      "category": "multi",
+      "result": "accepted",
+      "marked": [
+        "A",
+        "D"
+      ],
+      "erased": null,
+      "status": "answered",
+      "answer": "D",
+      "shaded": {
+        "A": 0.38386785984039307,
+        "B": 0.00036504166200757027,
+        "C": 0.0008149142959155142,
+        "D": 0.9999979734420776,
+        "E": 0.0017819273052737117
+      }
+    },
+    {
+      "sheet": "sheet_020",
+      "section": "aptitude",
+      "item": 1,
+      "category": "valid",
+      "result": "rejected",
+      "marked": "B",
+      "erased": null,
+      "status": "invalid",
+      "answer": null,
+      "shaded": {
+        "A": 0.8702363967895508,
+        "B": 0.9999991655349731,
+        "C": 0.003390601836144924,
+        "D": 0.0016019234899431467
+      }
+    },
+    {
+      "sheet": "sheet_021",
+      "section": "english",
+      "item": 13,
+      "category": "remnant",
+      "result": "accepted",
+      "marked": "C",
+      "erased": "B",
+      "status": "answered",
+      "answer": "C",
+      "shaded": {
+        "A": 0.001706377719528973,
+        "B": 0.21970322728157043,
+        "C": 0.9999873638153076,
+        "D": 0.0006674877367913723
+      }
+    },
+    {
+      "sheet": "sheet_022",
+      "section": "science",
+      "item": 8,
+      "category": "valid",
+      "result": "rejected",
+      "marked": "B",
+      "erased": null,
+      "status": "invalid",
+      "answer": null,
+      "shaded": {
+        "A": 0.004262753762304783,
+        "B": 0.9999492168426514,
+        "C": 0.9462205171585083,
+        "D": 0.000682484358549118
+      }
+    },
+    {
+      "sheet": "sheet_027",
+      "section": "math",
+      "item": 8,
+      "category": "valid",
+      "result": "rejected",
+      "marked": "A",
+      "erased": null,
+      "status": "invalid",
+      "answer": null,
+      "shaded": {
+        "A": 0.9999974966049194,
+        "B": 0.9854361414909363,
+        "C": 0.0024266750551760197,
+        "D": 0.00086053810082376
+      }
+    },
+    {
+      "sheet": "sheet_027",
+      "section": "science",
+      "item": 3,
+      "category": "blank",
+      "result": "accepted",
+      "marked": [],
+      "erased": null,
+      "status": "answered",
+      "answer": "D",
+      "shaded": {
+        "A": 0.02289661206305027,
+        "B": 0.049471672624349594,
+        "C": 0.1163002997636795,
+        "D": 0.6556280255317688
+      }
+    },
+    {
+      "sheet": "sheet_027",
+      "section": "science",
+      "item": 11,
+      "category": "blank",
+      "result": "accepted",
+      "marked": [],
+      "erased": null,
+      "status": "answered",
+      "answer": "C",
+      "shaded": {
+        "A": 0.021401971578598022,
+        "B": 0.3009979724884033,
+        "C": 0.5016263723373413,
+        "D": 0.006633170880377293
+      }
+    },
+    {
+      "sheet": "sheet_042",
+      "section": "english",
+      "item": 17,
+      "category": "erased_valid",
+      "result": "rejected",
+      "marked": "B",
+      "erased": "C",
+      "status": "invalid",
+      "answer": null,
+      "shaded": {
+        "A": 0.001065396936610341,
+        "B": 0.9999868869781494,
+        "C": 0.6121866106987,
+        "D": 0.0019467765232548118
+      }
+    },
+    {
+      "sheet": "sheet_042",
+      "section": "science",
+      "item": 8,
+      "category": "erased_valid",
+      "result": "rejected",
+      "marked": "D",
+      "erased": "C",
+      "status": "invalid",
+      "answer": null,
+      "shaded": {
+        "A": 0.00045335592585615814,
+        "B": 0.0076136295683681965,
+        "C": 0.8055852055549622,
+        "D": 0.9996769428253174
+      }
+    },
+    {
+      "sheet": "sheet_042",
+      "section": "aptitude",
+      "item": 10,
+      "category": "erased_valid",
+      "result": "rejected",
+      "marked": "C",
+      "erased": "D",
+      "status": "invalid",
+      "answer": null,
+      "shaded": {
+        "A": 0.0023101994302123785,
+        "B": 0.0036422854755073786,
+        "C": 0.9999662637710571,
+        "D": 0.8861939907073975
+      }
+    },
+    {
+      "sheet": "sheet_059",
+      "section": "english",
+      "item": 6,
+      "category": "valid",
+      "result": "rejected",
+      "marked": "B",
+      "erased": null,
+      "status": "blank",
+      "answer": null,
+      "shaded": {
+        "A": 0.0008475244976580143,
+        "B": 0.2184382528066635,
+        "C": 0.0020942408591508865,
+        "D": 0.003080837894231081
+      }
+    },
+    {
+      "sheet": "sheet_059",
+      "section": "english",
+      "item": 13,
+      "category": "multi",
+      "result": "accepted",
+      "marked": [
+        "A",
+        "D"
+      ],
+      "erased": null,
+      "status": "answered",
+      "answer": "A",
+      "shaded": {
+        "A": 0.8687215447425842,
+        "B": 0.000845079543069005,
+        "C": 0.003114385064691305,
+        "D": 0.14282238483428955
+      }
+    },
+    {
+      "sheet": "sheet_059",
+      "section": "english",
+      "item": 15,
+      "category": "valid",
+      "result": "rejected",
+      "marked": "D",
+      "erased": null,
+      "status": "blank",
+      "answer": null,
+      "shaded": {
+        "A": 0.0010622916743159294,
+        "B": 0.014926283620297909,
+        "C": 0.010063977912068367,
+        "D": 0.14320515096187592
+      }
+    },
+    {
+      "sheet": "sheet_059",
+      "section": "english",
+      "item": 18,
+      "category": "valid",
+      "result": "rejected",
+      "marked": "C",
+      "erased": null,
+      "status": "blank",
+      "answer": null,
+      "shaded": {
+        "A": 0.003261222969740629,
+        "B": 0.002439911710098386,
+        "C": 0.45368388295173645,
+        "D": 0.0009628472034819424
+      }
+    },
+    {
+      "sheet": "sheet_059",
+      "section": "science",
+      "item": 19,
+      "category": "remnant",
+      "result": "missed_as_blank",
+      "marked": "B",
+      "erased": "C",
+      "status": "blank",
+      "answer": null,
+      "shaded": {
+        "A": 0.0004188665479887277,
+        "B": 0.4005390703678131,
+        "C": 0.1309434324502945,
+        "D": 0.004859699867665768
+      }
+    },
+    {
+      "sheet": "sheet_059",
+      "section": "aptitude",
+      "item": 10,
+      "category": "remnant",
+      "result": "accepted",
+      "marked": "C",
+      "erased": "B",
+      "status": "answered",
+      "answer": "C",
+      "shaded": {
+        "A": 0.007064387202262878,
+        "B": 0.21141457557678223,
+        "C": 0.9205513596534729,
+        "D": 0.0285502877086401
+      }
+    },
+    {
+      "sheet": "sheet_065",
+      "section": "science",
+      "item": 5,
+      "category": "erased_valid",
+      "result": "rejected",
+      "marked": "A",
+      "erased": "B",
+      "status": "invalid",
+      "answer": null,
+      "shaded": {
+        "A": 0.9998459815979004,
+        "B": 0.8840478658676147,
+        "C": 0.008684691973030567,
+        "D": 0.023263517767190933
+      }
+    }
+  ],
+  "targets": {
+    "valid": {
+      "expected_total": 489,
+      "max_errors": 5,
+      "passed": false
+    },
+    "multi": {
+      "expected_total": 54,
+      "max_errors": 0,
+      "passed": false
+    },
+    "remnant": {
+      "expected_total": 44,
+      "max_errors": 0,
+      "passed": false
+    },
+    "erased_valid": {
+      "expected_total": 13,
+      "max_errors": 1,
+      "passed": false
+    },
+    "blank": {
+      "expected_total": 100,
+      "max_errors": 0,
+      "passed": false
+    }
+  },
+  "same_sheets_as_previous": true,
+  "development_pass": false,
+  "production_ready": false,
+  "test_split_used": false
+}

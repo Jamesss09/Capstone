@@ -8,12 +8,14 @@
     "preview": {
       "distribution": "internal",
       "environment": "preview",
+      "env": { "EXPO_PUBLIC_SCANNER_PREVIEW": "true" },
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
       "environment": "production",
+      "env": { "EXPO_PUBLIC_SCANNER_PREVIEW": "false" },
       "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"

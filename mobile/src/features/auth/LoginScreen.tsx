@@ -16,10 +16,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/auth/AuthContext';
+import { API_URL, preview } from '@/lib/api';
 import { colors } from '@/theme/colors';
 
 export function LoginScreen() {
-  const { signIn } = useAuth();
+  const { signIn, connectServer } = useAuth();
+  const [address, setAddress] = useState(API_URL);
+  const [editing, setEditing] = useState(preview && !API_URL);
   const passwordRef = useRef<TextInputInstance>(null);
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
@@ -35,6 +38,7 @@ export function LoginScreen() {
   }
 
   async function submit() {
+    if (loading || editing) return;
     const normalizedLogin = login.trim();
     if (!normalizedLogin || !password) {
       setError('Enter your username and password.');
@@ -85,6 +89,46 @@ export function LoginScreen() {
               </View>
             ) : null}
 
+            {preview && (editing ? (
+              <View style={styles.fieldGroup}>
+                <Text style={styles.label}>PREVIEW SERVER</Text>
+                <Text style={styles.subtitle}>Use only the tunnel address shown on your laptop.</Text>
+                <View style={styles.inputShell}>
+                  <TextInput style={styles.input} value={address} editable={!loading}
+                    accessibilityLabel="Tunnel address" autoCapitalize="none" autoCorrect={false}
+                    keyboardType="url" placeholder="https://…trycloudflare.com"
+                    onChangeText={(value) => { setAddress(value); clearError(); }} />
+                </View>
+                <Pressable accessibilityRole="button" disabled={loading} style={styles.signInButton}
+                  onPress={async () => {
+                    setLoading(true);
+                    clearError();
+                    try {
+                      setAddress(await connectServer(address));
+                      setEditing(false);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Connection failed.');
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}>
+                  <Text style={styles.signInText}>{loading ? 'Connecting…' : 'Test and save server'}</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable accessibilityRole="button" disabled={loading} onPress={() => {
+                clearError();
+                setPassword('');
+                setLogin('');
+                setRemember(false);
+                setEditing(true);
+              }}>
+                <Text style={styles.label}>PREVIEW · CHANGE SERVER</Text>
+                <Text style={styles.subtitle}>{address}</Text>
+              </Pressable>
+            ))}
+
+            {!editing && <>
             <View style={styles.fieldGroup}>
               <Text style={styles.label}>USERNAME</Text>
               <View style={styles.inputShell}>
@@ -181,6 +225,7 @@ export function LoginScreen() {
               )}
             </Pressable>
 
+            </>}
             <View style={styles.cardFooter}>
               <Text style={styles.cardFooterText}>TMC Entrance Exam Scoring System</Text>
               <View style={styles.footerDot} />

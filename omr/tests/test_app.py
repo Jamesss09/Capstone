@@ -74,6 +74,67 @@ def test_health_reports_warmed_model_and_cpu_threads(api_client):
     assert service.warmup_calls == 1
 
 
+def test_model_profile_defaults_to_production_and_rejects_typos(monkeypatch):
+    monkeypatch.delenv("OMR_MODEL", raising=False)
+    default = get_recognition_service.__wrapped__()
+    assert default.loaded_model.classes == ("shaded", "empty", "erasure_smudge")
+    assert default.erasure_detection_enabled is True
+    monkeypatch.setenv("OMR_MODEL", "binary_typo")
+    with pytest.raises(ValueError, match="OMR_MODEL"):
+        get_recognition_service.__wrapped__()
+
+
+def test_binary_profile_refuses_mismatched_checkpoint_and_erasure_override(monkeypatch):
+    from core.recognition import DEFAULT_CHECKPOINT
+
+    monkeypatch.setenv("OMR_MODEL", "binary_improved")
+    monkeypatch.setenv("OMR_ERASURE_THRESHOLD", "0.8")
+    with pytest.raises(ValueError, match="erasure settings"):
+        get_recognition_service.__wrapped__()
+    monkeypatch.delenv("OMR_ERASURE_THRESHOLD")
+    monkeypatch.setenv("OMR_CHECKPOINT", str(DEFAULT_CHECKPOINT))
+    with pytest.raises(RuntimeError, match="checkpoint SHA-256 mismatch"):
+        get_recognition_service.__wrapped__()
+
+
+def test_binary_profile_scores_upload_with_verified_candidate(monkeypatch):
+    from core.scoring import expected_item_keys
+
+    monkeypatch.setenv("OMR_MODEL", "binary_improved")
+    get_recognition_service.cache_clear()
+    try:
+        with TestClient(app) as client:
+            health = client.get("/health").json()
+            assert health["model_id"] == "binary_improved"
+            assert health["erasure_detection_enabled"] is False
+            service = get_recognition_service()
+            key = {"id": 7, "status": "Active", "passing_score": 75, "items": [
+                {"section": s, "item_number": n, "correct_answer": "A", "points": 1}
+                for s, n in expected_item_keys()
+            ]}
+            response = client.post(
+                "/recognize",
+                files={"file": ("sheet.jpg", service.reference_path.read_bytes(), "image/jpeg")},
+                data={"answer_key": json.dumps(key), "answer_key_id": "7"},
+            )
+            assert response.status_code == 200, response.text[:300]
+            report = response.json()
+            assert report["status"] == "scored"
+            assert report["model"]["classes"] == ["shaded", "empty"]
+            assert report["model"]["erasure_detection_enabled"] is False
+            assert report["model"]["checkpoint_sha256"] == service.model_card["checkpoint_sha256"]
+            assert report["erasure_threshold"] is None
+            assert len(report["scoring"]["items"]) == 100
+            assert report["bubble_count"] == 410
+            assert report["lattice"]["tracked_sections"] == []
+            for item in report["items"]:
+                for bubble in item["bubbles"]:
+                    assert set(bubble["probabilities"]) == {"shaded", "empty"}
+                    assert (bubble["classification"] == "shaded") == (bubble["probabilities"]["shaded"] >= .5)
+    finally:
+        get_recognition_service.cache_clear()
+
+
 def test_recognize_endpoint_decodes_image_and_returns_report(api_client):
     client, service = api_client
 
