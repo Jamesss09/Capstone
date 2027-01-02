@@ -66,7 +66,12 @@ describe('<ResultScreen />', () => {
     jest.mocked(apiRequest).mockImplementation(async (path) => {
       if (path === '/omr-jobs/7') {
         return {
-          job: { id: 7, status: 'Completed' },
+          job: {
+            id: 7, status: 'Completed',
+            sheet: { recognition_metadata: { capture_quality: {
+              print_contrast: { print_matches: [['science', 1, 'C']] },
+            } } },
+          },
           result,
           applicant,
         };
@@ -105,6 +110,7 @@ describe('<ResultScreen />', () => {
     expect(screen.getByText('98%')).toBeTruthy();
     expect(screen.getAllByText('Passed')).toHaveLength(2);
     expect(screen.getByText(/Invalid answers: 1\./)).toBeTruthy();
+    expect(screen.getByText(/printed letters only: science 1C/)).toBeTruthy();
     expect(screen.getByText('Correct Answers')).toBeTruthy();
     expect(screen.getByText('Answer Key')).toBeTruthy();
     expect(screen.getByText('TMC Entrance Examination')).toBeTruthy();

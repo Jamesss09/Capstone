@@ -1,7 +1,7 @@
 """Production sheet recognition pipeline using template crops and BubbleCNN."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Sequence
@@ -147,6 +147,82 @@ def classify_bubbles(
                     )
                 )
     return predictions
+
+
+def _matches_print(index: int, normalized: np.ndarray, predictions: Sequence[BubblePrediction]) -> bool:
+    """Require independent examples of the same printed glyph on this sheet."""
+    image = normalized[index]
+    center = image[8:-8, 8:-8]
+    # A filled interior is not explained by dark outlines. Leave borderline
+    # marks for recapture rather than turning them into empty bubbles.
+    if np.percentile(center, 75) < 0.72:
+        return False
+    # Even faint broad shading darkens the gaps between printed strokes.
+    # Compare those gaps with paper outside the ring, not with other answers.
+    radius_sq = np.sum((np.indices(image.shape) - 21.5) ** 2, axis=0)
+    gaps = np.percentile(image[radius_sq < 14**2], 99)
+    outside = np.percentile(image[radius_sq > 23**2], 75)
+    if gaps < max(0.82, 0.91 * outside):
+        return False
+    matches = 0
+    letter = predictions[index].crop.letter
+    for other, prediction in enumerate(predictions):
+        if other == index or prediction.class_name != "empty" or prediction.crop.letter != letter:
+            continue
+        # Compare the central 28x28 region, allowing for small registration
+        # differences. Never move the actual crop or change the fitted grid.
+        error = cv2.matchTemplate(normalized[other], center, cv2.TM_SQDIFF)
+        if float(error.min()) <= center.size * 0.12**2:
+            matches += 1
+            if matches == 2:
+                return True
+    return False
+
+
+def _check_print_contrast(
+    predictions: list[BubblePrediction], model: LoadedBubbleModel, batch_size: int,
+) -> tuple[list[BubblePrediction], dict[str, Any] | None]:
+    """Binary preview only: detect a sheet-wide shift, independent of answers."""
+    # The lower quartile measures the background response even on sheets
+    # containing genuine multiple marks. Normal scans use the original pass.
+    baseline = float(np.percentile([p.probabilities["shaded"] for p in predictions], 25))
+    if baseline < 0.02:
+        return predictions, None
+    pixels = np.stack([p.crop.image for p in predictions])
+    paper = np.maximum(np.percentile(pixels, 95, axis=(1, 2)), 1)
+    ink = float(np.percentile(1 - pixels.mean(axis=(1, 2)) / paper, 25))
+    if ink < 0.25:
+        return predictions, None
+
+    def adjusted(strength: float) -> list[BubblePrediction]:
+        images = np.rint(pixels * (1 - strength) + paper[:, None, None] * strength).astype(np.uint8)
+        crops = [replace(p.crop, image=image) for p, image in zip(predictions, images)]
+        return classify_bubbles(crops, model, batch_size)
+
+    # Reduce contrast toward the local paper tone, not toward pure white.
+    # Both views must agree using the unchanged binary decision threshold.
+    first, second = adjusted(0.35), adjusted(0.40)
+    normalized = (pixels / paper[:, None, None]).astype(np.float32)
+    changes = []
+    marked_rows = {(p.crop.section, p.crop.item_number) for p in first if p.class_name == "shaded"}
+    for i, (raw, a, b) in enumerate(zip(predictions, first, second)):
+        changed = raw.class_name != a.class_name
+        # Never add an answer or turn the only detected mark into a blank.
+        safe_change = (
+            raw.class_name == "shaded"
+            and (raw.crop.section, raw.crop.item_number) in marked_rows
+            and _matches_print(i, normalized, predictions)
+        ) if changed else True
+        if a.class_name != b.class_name or not safe_change:
+            raise RecognitionError(
+                "capture quality is too low: printed letters and pencil marks are hard to "
+                "distinguish; use even light, move closer and recapture"
+            )
+        if changed:
+            changes.append([raw.crop.section, raw.crop.item_number, raw.crop.letter])
+    return [replace(p, crop=raw.crop) for p, raw in zip(first, predictions)], {
+        "baseline_p25": baseline, "ink_p25": ink, "print_matches": changes,
+    }
 
 
 def decide_items(
@@ -506,7 +582,7 @@ class RecognitionService:
             # before spending several seconds on registration and inference.
             normalize_answer_key(answer_key)
 
-        capture_quality = analyze_capture_quality(image)
+        capture_quality: dict[str, Any] = analyze_capture_quality(image)
         validate_capture_image_quality(capture_quality)
 
         started = perf_counter()
@@ -530,6 +606,10 @@ class RecognitionService:
             self.batch_size,
             erasure_threshold=erasure_cutoff,
         )
+        if binary and len(predictions) == EXPECTED_BUBBLE_COUNT:
+            predictions, contrast = _check_print_contrast(predictions, self.loaded_model, self.batch_size)
+            if contrast is not None:
+                capture_quality["print_contrast"] = contrast
         items = decide_items(predictions, threshold, erasure_policy=self.erasure_policy)
         classified_at = perf_counter()
         if len(crops) != EXPECTED_BUBBLE_COUNT or len(items) != EXPECTED_ITEM_COUNT:

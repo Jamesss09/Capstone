@@ -56,6 +56,11 @@ type JobStatusResponse = {
   job: {
     id: number;
     status: 'Queued' | 'Processing' | 'Completed' | 'Failed';
+    sheet?: {
+      recognition_metadata?: {
+        capture_quality?: { print_contrast?: { print_matches: [string, number, string][] } };
+      };
+    };
   };
   result: ExaminationResult | null;
   applicant: ResultApplicant;
@@ -108,6 +113,7 @@ export function ResultScreen() {
   const { clearWorkflow } = useScannerWorkflow();
 
   const [result, setResult] = useState<ExaminationResult | null>(null);
+  const [printReview, setPrintReview] = useState('');
   const [applicant, setApplicant] = useState<ResultApplicant | null>(null);
   const [folders, setFolders] = useState<SchoolYearFolder[]>([]);
   const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
@@ -152,6 +158,8 @@ export function ResultScreen() {
         }
 
         setResult(jobResponse.result);
+        const matches = jobResponse.job.sheet?.recognition_metadata?.capture_quality?.print_contrast?.print_matches;
+        setPrintReview(matches?.map(([section, item, letter]) => `${section} ${item}${letter}`).join(', ') ?? '');
         setApplicant(jobResponse.applicant);
         setFolders(folderList);
 
@@ -319,6 +327,14 @@ export function ResultScreen() {
               </View>
             </View>
 
+            {!!printReview && (
+              <View style={styles.errorBox}>
+                <Ionicons name="warning-outline" color={colors.danger} size={18} />
+                <Text style={styles.errorText}>
+                  Check for faint pencil marks before filing. The scanner treated these as printed letters only: {printReview}.
+                </Text>
+              </View>
+            )}
             {!!result.invalid_count && (
               <View style={styles.errorBox}>
                 <Ionicons name="warning-outline" color={colors.danger} size={18} />

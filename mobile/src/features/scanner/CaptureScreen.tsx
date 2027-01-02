@@ -22,7 +22,8 @@ import { colors } from '@/theme/colors';
 const hints = {
   checking: 'Checking quality… Hold steady with all four corners inside the frame.',
   unavailable: 'Live check unavailable. Fit all four corners and hold steady.',
-  ready: 'Ready to capture. Hold steady and tap the shutter.',
+  ready: 'Rows visible. Hold steady and tap the shutter.',
+  rows: 'Rows unclear. Flatten the sheet, move closer and wait for focus.',
   dark: 'Too dark. Move to brighter, even lighting.',
   glare: 'Too bright. Move the sheet away from glare.',
   motion: 'Hold the phone steady above the sheet.',

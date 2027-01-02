@@ -12,6 +12,8 @@ public final class SheetQuality {
   private final int[] light = new int[256];
   private final int[] row = new int[W * 4];
   private final int[] above = new int[W * 4];
+  private final byte[] strokes = new byte[W * H * 16];
+  private final int[] profile = new int[H * 4];
   private int stableFrames;
   private long lastTime;
 
@@ -32,6 +34,7 @@ public final class SheetQuality {
         int value = y.get(wide ? (shortSide - 1 - u) * stride + v : v * stride + u) & 255;
         row[i] = value;
         if (i >= 4 && j > 0) {
+          strokes[j * W * 4 + i] = (byte)Math.min(100, Math.abs(value - row[i - 1]));
           int edge = Math.abs(value - row[i - 1]) + Math.abs(value - above[i]);
           texture[(j / 4) * W + i / 4] += Math.min(100, edge);
           if (i > 48 && i < 432 && j > 64 && j < 576) {
@@ -145,6 +148,53 @@ public final class SheetQuality {
     }
     if (best < 5) return "align";
     if (offset < 1 || offset + height >= H) return "edges";
+    // Unlike the coarse frame fit, sample horizontal strokes at full preview
+    // resolution. Require an unbroken run of printed rows in each TMC block.
+    int origin = reversed ? W - left - width : left;
+    if (!rowsVisible(origin, offset, width, height, reversed, .14, .19, 10)
+        || !rowsVisible(origin, offset, width, height, reversed, .14, .414, 30)
+        || !rowsVisible(origin, offset, width, height, reversed, .55, .192, 30)
+        || !rowsVisible(origin, offset, width, height, reversed, .81, .191, 20)
+        || !rowsVisible(origin, offset, width, height, reversed, .81, .602, 10)) {
+      return "rows";
+    }
     return null;
+  }
+
+  private boolean rowsVisible(int left, int top, int width, int height, boolean reversed,
+                              double column, double first, int count) {
+    int mid = (int)Math.round(4 * (left + column * width));
+    int start = (int)Math.round(4 * (top + first * height));
+    double pitch = 4 * height * 62.0 / 3328;
+    int low = Math.max(1, start - 50);
+    int high = Math.min(profile.length - 2, start + (int)(pitch * count) + 48);
+    int total = 0;
+    for (int y = low; y <= high; y++) {
+      int sum = 0;
+      for (int x = mid - 14; x < mid + 14; x++) {
+        int pos = y * W * 4 + x;
+        sum += strokes[reversed ? strokes.length - 1 - pos : pos];
+      }
+      profile[y] = sum / 28;
+      total += profile[y];
+    }
+    // Bubble letters create a horizontal gradient peak, with a quiet gap
+    // between adjacent rows. Follow the actual pitch to allow mild perspective.
+    int threshold = Math.max(6, total / (high - low + 1));
+    int run = 0, previousPeak = 0;
+    for (int y = low; y <= high; y++) {
+      if (profile[y] < threshold) continue;
+      int begin = y;
+      while (y < high && profile[y + 1] >= threshold) y++;
+      if (y - begin < 2) continue;
+      int peak = (begin + y) / 2;
+      int gap = peak - previousPeak;
+      if (gap < pitch * .65 || gap > pitch * 1.28) run = 0;
+      if (run == 0 && peak > start + 12) return false;
+      previousPeak = peak;
+      // The printed section heading is itself a peak just before row one.
+      if (++run == count + 1) return true;
+    }
+    return false;
   }
 }

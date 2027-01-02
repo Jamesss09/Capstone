@@ -318,3 +318,33 @@ def test_binary_rejects_whole_row_shift_despite_good_residuals(monkeypatch):
     assert capture_quality_warnings(registration, lattice) == []
     with pytest.raises(RecognitionError, match="aptitude.*recapture"):
         service._aligned_crops(service.reference, registration)
+
+
+@pytest.mark.parametrize("scenario", ["print", "faint", "unstable", "no_peer"])
+def test_dark_print_requires_stable_predictions_and_visible_paper(monkeypatch, scenario):
+    from dataclasses import replace
+    import core.recognition as recognition
+
+    # One apparent extra A, two reference As and two genuine marks on item 1.
+    raw = [prediction("math", i, 0, "empty", 0.95) for i in (2, 3)]
+    raw += [prediction("math", 1, i, "shaded") for i in range(3)]
+    for p in raw:
+        p.crop.image.fill(180)
+        p.crop.image[:, ::2] = 50
+        p.probabilities["shaded"] = 0.05 if p.class_name == "empty" else 0.9
+    if scenario == "faint":
+        raw[2].crop.image[7:37, 7:37] -= 20
+    if scenario == "no_peer":
+        raw[1].crop.image.fill(170)
+    adjusted = list(raw)
+    adjusted[2] = replace(raw[2], class_name="empty", confidence=0.9)
+    passes = iter([adjusted, raw if scenario == "unstable" else adjusted])
+    monkeypatch.setattr(recognition, "classify_bubbles", lambda *_: next(passes))
+    if scenario != "print":
+        with pytest.raises(RecognitionError, match="recapture"):
+            recognition._check_print_contrast(raw, None, 128)
+        return
+    result, details = recognition._check_print_contrast(raw, None, 128)
+    assert details["print_matches"] == [["math", 1, "A"]]
+    assert decide_items(result)[-1]["flags"] == ["multi_shade"]
+    assert raw[2].class_name == "shaded"

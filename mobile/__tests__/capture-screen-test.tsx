@@ -77,7 +77,7 @@ describe('<CaptureScreen />', () => {
       await act(async () => mockQuality({ nativeEvent: { state: 'dark' } }));
       expect(screen.getByText(/Too dark/)).toHaveStyle({ color: '#FF6868' });
       await act(async () => mockQuality({ nativeEvent: { state: 'ready' } }));
-      expect(screen.getByText(/Ready to capture/)).toHaveStyle({ color: '#4ADE80' });
+      expect(screen.getByText(/Rows visible/)).toHaveStyle({ color: '#4ADE80' });
       await act(async () => { jest.advanceTimersByTime(2500); });
       expect(screen.getByText(/Live check unavailable/)).toBeTruthy();
     } finally {

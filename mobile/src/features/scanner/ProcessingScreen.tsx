@@ -118,9 +118,13 @@ export function ProcessingScreen() {
             const detail = job.error_message ?? '';
             if (/recapture|capture quality|too blurry|too dark/i.test(detail)) {
               setRecovery('photo');
-              setErrorMessage(/too blurry/i.test(detail)
-                ? 'The photo was too blurry to score. Use bright, even light, wait for focus, then hold the phone steady.'
-                : detail);
+              if (/too blurry/i.test(detail)) {
+                setErrorMessage('The photo was too blurry to score. Use bright, even light, wait for focus, then hold the phone steady.');
+              } else if (/first printed row|ambiguous row numbering/i.test(detail)) {
+                setErrorMessage('The scanner could not tell where the answers start. Flatten the sheet and keep every section heading and row in focus, with all four corners visible.');
+              } else {
+                setErrorMessage(detail);
+              }
             } else {
               setRecovery('upload');
               setErrorMessage(detail || 'The server could not process this sheet. Retry the same photo.');

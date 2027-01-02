@@ -92,6 +92,16 @@ describe('<ProcessingScreen />', () => {
     expect(apiUploadFile).toHaveBeenCalledTimes(1);
   });
 
+  test('explains why a green preview can still require a new photo', async () => {
+    jest.mocked(apiRequest).mockResolvedValueOnce({
+      job: { id: 7, status: 'Failed', error_message: 'capture quality is too low: missing or ambiguous first printed row; flatten the sheet and recapture' },
+    });
+    await render(<ProcessingScreen />);
+    expect(await screen.findByText(/every section heading and row/)).toBeTruthy();
+    expect(screen.getByText('Recapture Answer Sheet')).toBeTruthy();
+    expect(screen.queryByText('View Result')).toBeNull();
+  });
+
   test('retries an unconfirmed upload with the same identity and file', async () => {
     jest.mocked(apiUploadFile).mockRejectedValueOnce(new ApiError('Offline', 0));
     await render(<ProcessingScreen />);
