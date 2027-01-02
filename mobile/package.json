@@ -2,6 +2,13 @@
   "name": "code-nexus-mobile",
   "version": "1.0.0",
   "main": "expo-router/entry",
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": ["expo-camera"]
+      }
+    }
+  },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",

@@ -37,6 +37,7 @@ const result = {
   total_items: 100,
   correct_count: 98,
   incorrect_count: 2,
+  invalid_count: 1,
   passing_score: '75.00',
   answer_key: {
     id: 9,
@@ -103,6 +104,7 @@ describe('<ResultScreen />', () => {
     expect(screen.getByText('Examination Date: Nov 4, 2026')).toBeTruthy();
     expect(screen.getByText('98%')).toBeTruthy();
     expect(screen.getAllByText('Passed')).toHaveLength(2);
+    expect(screen.getByText(/Invalid answers: 1\./)).toBeTruthy();
     expect(screen.getByText('Correct Answers')).toBeTruthy();
     expect(screen.getByText('Answer Key')).toBeTruthy();
     expect(screen.getByText('TMC Entrance Examination')).toBeTruthy();

@@ -7,6 +7,7 @@ const mockPush = jest.fn();
 const mockTakePicture = jest.fn();
 const mockPersist = jest.fn();
 let mockReady: () => void;
+let mockQuality: (event: { nativeEvent: { state: string } }) => void;
 
 jest.mock('@expo/vector-icons', () => ({
   Ionicons: () => null,
@@ -26,7 +27,10 @@ jest.mock('@/features/scanner/ScannerWorkflowContext', () => ({
 }));
 
 jest.mock('expo-camera', () => ({
-  CameraView: ({ ref, onCameraReady }: { ref: { current: unknown }; onCameraReady: () => void }) => {
+  CameraView: ({ ref, onCameraReady, onSheetQuality }: {
+    ref: { current: unknown }; onCameraReady: () => void; onSheetQuality: typeof mockQuality;
+  }) => {
+    mockQuality = onSheetQuality;
     ref.current = { takePictureAsync: mockTakePicture };
     mockReady = onCameraReady;
     return null;
@@ -55,7 +59,7 @@ describe('<CaptureScreen />', () => {
 
     expect(screen.getByText('Step 1 of 4')).toBeTruthy();
     expect(screen.getByText('Scan Answer Sheet')).toBeTruthy();
-    expect(screen.getByText(/Move closer until all four corners/)).toBeTruthy();
+    expect(screen.getByText(/Checking quality/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Capture answer sheet' })).toBeDisabled();
     const backButton = screen.getByRole('button', { name: 'Back to Scanner Home' });
     expect(backButton).toBeTruthy();
@@ -63,6 +67,22 @@ describe('<CaptureScreen />', () => {
 
     await fireEvent.press(backButton);
     expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  test('shows measured feedback and clears green when the stream stops', async () => {
+    jest.useFakeTimers();
+    try {
+      await render(<CaptureScreen />);
+      await act(async () => mockReady());
+      await act(async () => mockQuality({ nativeEvent: { state: 'dark' } }));
+      expect(screen.getByText(/Too dark/)).toHaveStyle({ color: '#FF6868' });
+      await act(async () => mockQuality({ nativeEvent: { state: 'ready' } }));
+      expect(screen.getByText(/Ready to capture/)).toHaveStyle({ color: '#4ADE80' });
+      await act(async () => { jest.advanceTimersByTime(2500); });
+      expect(screen.getByText(/Live check unavailable/)).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test.each([[360, 640], [390, 430], [768, 800]])('fits the sheet in a %i × %i preview', (w, h) => {

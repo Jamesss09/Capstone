@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { File } from 'expo-file-system';
 import { useIsFocused, useRouter } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -18,6 +18,21 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useScannerWorkflow } from '@/features/scanner/ScannerWorkflowContext';
 import { persistAnswerSheetPhoto } from '@/features/scanner/answerSheetPhoto';
 import { colors } from '@/theme/colors';
+
+const hints = {
+  checking: 'Checking quality… Hold steady with all four corners inside the frame.',
+  unavailable: 'Live check unavailable. Fit all four corners and hold steady.',
+  ready: 'Ready to capture. Hold steady and tap the shutter.',
+  dark: 'Too dark. Move to brighter, even lighting.',
+  glare: 'Too bright. Move the sheet away from glare.',
+  motion: 'Hold the phone steady above the sheet.',
+  focus: 'Center the sheet and wait for focus.',
+  align: 'Center the printed answer sheet inside the frame.',
+  tilt: 'Keep the phone level and parallel to the sheet.',
+  closer: 'Move closer. Keep all four corners in view.',
+  edges: 'Move back slightly and center all four corners.',
+};
+type Quality = keyof typeof hints;
 
 // Android places the full 4:3 sensor preview in the center in FIT mode.
 // Matching the printed sheet to this guide covers ~79% of that image.
@@ -47,6 +62,25 @@ function ActiveCamera() {
   const [guide, setGuide] = useState<ReturnType<typeof sheetGuide> | null>(null);
   const [compact, setCompact] = useState(false);
   const [notice, setNotice] = useState('');
+  const [quality, setQuality] = useState<Quality>('checking');
+  const lastSample = useRef(0);
+  const borderColor = quality === 'ready' ? '#4ADE80'
+    : quality === 'checking' || quality === 'unavailable' ? colors.gold : '#FF6868';
+  // Supplied by the Android prebuild plugin. Never leave a stale green frame.
+  const liveCheck = {
+    onSheetQuality: ({ nativeEvent }: { nativeEvent: { state: Quality } }) => {
+      lastSample.current = Date.now();
+      setQuality(nativeEvent.state);
+    },
+  };
+  useEffect(() => {
+    if (!isCameraReady) return;
+    lastSample.current = Date.now();
+    const timer = setInterval(() => {
+      if (Date.now() - lastSample.current > 1800) setQuality('unavailable');
+    }, 500);
+    return () => clearInterval(timer);
+  }, [isCameraReady]);
 
   const canRequestPermission = permission?.canAskAgain ?? true;
   const canCapture = Boolean(
@@ -160,6 +194,7 @@ function ActiveCamera() {
     return (
       <>
         <CameraView
+          {...liveCheck}
           ref={cameraRef}
           style={StyleSheet.absoluteFill}
           facing="back"
@@ -175,11 +210,11 @@ function ActiveCamera() {
             borderLeftWidth: guide.left, borderRightWidth: guide.left,
             borderTopWidth: guide.top, borderBottomWidth: guide.top,
           }]}>
-            <View style={styles.frameGuide}>
-              <View style={[styles.guideCorner, styles.topLeftCorner]} />
-              <View style={[styles.guideCorner, styles.topRightCorner]} />
-              <View style={[styles.guideCorner, styles.bottomLeftCorner]} />
-              <View style={[styles.guideCorner, styles.bottomRightCorner]} />
+            <View style={[styles.frameGuide, { borderColor }]}>
+              <View style={[styles.guideCorner, styles.topLeftCorner, { borderColor }]} />
+              <View style={[styles.guideCorner, styles.topRightCorner, { borderColor }]} />
+              <View style={[styles.guideCorner, styles.bottomLeftCorner, { borderColor }]} />
+              <View style={[styles.guideCorner, styles.bottomRightCorner, { borderColor }]} />
             </View>
           </View>
         )}
@@ -204,8 +239,8 @@ function ActiveCamera() {
         {renderCameraContent()}
       </View>
       <View style={styles.controls}>
-        <Text accessibilityLiveRegion="polite" style={styles.hint}>
-          {notice || 'Move closer until all four corners fit just inside the gold frame. Hold steady.'}
+        <Text accessibilityLiveRegion="polite" style={[styles.hint, { color: notice ? colors.surface : borderColor }]}>
+          {notice || hints[quality]}
         </Text>
 
         <Pressable
@@ -239,7 +274,7 @@ const styles = StyleSheet.create({
   step: { color: colors.gold, fontSize: 12, fontWeight: '700' },
   cameraViewport: { flex: 1, overflow: 'hidden', backgroundColor: '#060D18' },
   controls: { alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12, gap: 12 },
-  hint: { color: colors.surface, fontSize: 14, lineHeight: 19, textAlign: 'center', maxWidth: 380 },
+  hint: { minHeight: 38, fontSize: 14, lineHeight: 19, textAlign: 'center', maxWidth: 380 },
   cameraMessage: {
     flex: 1,
     alignItems: 'center',

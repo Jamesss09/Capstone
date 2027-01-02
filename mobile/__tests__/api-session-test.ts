@@ -116,6 +116,23 @@ describe('mobile API session handling', () => {
     expect(onSessionExpired).toHaveBeenCalledTimes(1);
   });
 
+  test('refreshes before sending a large image with a nearly expired token', async () => {
+    cleanupAuth = configureApiAuth({
+      getAccessToken: () => 'expiring',
+      needsRefreshBeforeUpload: () => true,
+      refreshAccessToken: async () => 'fresh',
+      onSessionExpired: jest.fn(),
+    });
+    jest.mocked(expoFetch).mockResolvedValueOnce(jsonResponse(202, { job: { id: 9 } }));
+    await apiUploadFile('/sheets/upload', new Blob(['photo']) as unknown as File, {
+      token: 'expiring', fieldName: 'image', mimeType: 'image/jpeg',
+    });
+    expect(expoFetch).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(expoFetch).mock.calls[0][1]?.headers).toEqual(
+      expect.objectContaining({ Authorization: 'Bearer fresh' }),
+    );
+  });
+
   test('retries a multipart upload with the refreshed token and unchanged idempotency data', async () => {
     const refreshAccessToken = jest.fn().mockResolvedValue('fresh-token');
     cleanupAuth = configureApiAuth({

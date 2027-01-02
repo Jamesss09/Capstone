@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import { ProcessingScreen } from '@/features/scanner/ProcessingScreen';
-import { apiRequest, apiUploadFile } from '@/lib/api';
+import { ApiError, apiRequest, apiUploadFile } from '@/lib/api';
 
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
@@ -61,7 +61,7 @@ jest.mock('@/auth/AuthContext', () => ({
 }));
 
 jest.mock('@/lib/api', () => ({
-  ApiError: class ApiError extends Error {},
+  ApiError: jest.requireActual('@/lib/api').ApiError,
   apiRequest: jest.fn(),
   apiUploadFile: jest.fn(),
 }));
@@ -72,11 +72,46 @@ describe('<ProcessingScreen />', () => {
     mockApplicantDraft = null;
     mockReplace.mockReset();
     mockSetApplicant.mockReset();
+    jest.mocked(apiRequest).mockReset();
+    jest.mocked(apiUploadFile).mockReset();
     jest.mocked(apiUploadFile).mockResolvedValue({ applicant: { id: 42 }, job: { id: 7 } });
     jest.mocked(apiRequest).mockImplementation(async (path) => {
-      return { job: { id: 7, status: 'Completed' } };
+      return { job: { id: Number(path.split('/').pop()), status: 'Completed' } };
     });
   });
+
+  test('explains blur and returns to the scanner without resending the rejected photo', async () => {
+    jest.mocked(apiRequest).mockResolvedValueOnce({
+      job: { id: 7, status: 'Failed', error_message: 'capture quality is too low: image is too blurry; recapture' },
+    });
+    await render(<ProcessingScreen />);
+    expect(await screen.findByText(/too blurry to score/)).toBeTruthy();
+    expect(screen.queryByText('Retry Same Photo')).toBeNull();
+    await fireEvent.press(screen.getByText('Recapture Answer Sheet'));
+    expect(mockReplace).toHaveBeenCalledWith('/capture');
+    expect(apiUploadFile).toHaveBeenCalledTimes(1);
+  });
+
+  test('retries an unconfirmed upload with the same identity and file', async () => {
+    jest.mocked(apiUploadFile).mockRejectedValueOnce(new ApiError('Offline', 0));
+    await render(<ProcessingScreen />);
+    await fireEvent.press(await screen.findByText('Retry Same Photo'));
+    expect(await screen.findByText('View Result')).toBeTruthy();
+    expect(apiUploadFile).toHaveBeenNthCalledWith(2, '/sheets/upload', expect.anything(),
+      expect.objectContaining({ parameters: { applicant_id: '42', recover_upload: '1' } }));
+  });
+
+  test('resumes interrupted polling without re-uploading or asking for a new photo', async () => {
+    const offline = new ApiError('Offline', 0);
+    jest.mocked(apiRequest).mockRejectedValueOnce(offline)
+      .mockRejectedValueOnce(offline).mockRejectedValueOnce(offline);
+    await render(<ProcessingScreen />);
+    await fireEvent.press(await screen.findByText('Check Status Again', {}, { timeout: 12000 }));
+    expect(await screen.findByText('View Result')).toBeTruthy();
+    expect(apiRequest).toHaveBeenCalledTimes(4);
+    expect(apiRequest).toHaveBeenLastCalledWith('/omr-jobs/7', expect.anything());
+    expect(apiUploadFile).toHaveBeenCalledTimes(1);
+  }, 16000);
 
   test('renders the prototype processing screen and monitors the uploaded job', async () => {
     await render(<ProcessingScreen />);

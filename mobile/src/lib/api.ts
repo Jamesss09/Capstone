@@ -59,6 +59,7 @@ type ApiRequestOptions = RequestInit & {
 
 type ApiAuthHandlers = {
   getAccessToken: () => string | null;
+  needsRefreshBeforeUpload?: () => boolean;
   refreshAccessToken: () => Promise<string | null>;
   onSessionExpired: () => Promise<void> | void;
 };
@@ -169,6 +170,24 @@ export function configureApiAuth(handlers: ApiAuthHandlers): () => void {
   };
 }
 
+// Bound both connection time and reading the reply from a slow tunnel.
+async function timedFetch(url: string, options: RequestInit, timeoutMs: number) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (options.signal?.aborted) cancel();
+  options.signal?.addEventListener('abort', cancel);
+  const timer = setTimeout(cancel, timeoutMs);
+  try {
+    const response = await expoFetch(url, { ...options, signal: controller.signal });
+    const payload = await response.json().catch(() => null);
+    if (controller.signal.aborted) throw new ApiError('Request timed out.', 0);
+    return { response, payload: payload ?? {} };
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener('abort', cancel);
+  }
+}
+
 async function fetchJson<T>(
   path: string,
   options: ApiRequestOptions,
@@ -178,10 +197,8 @@ async function fetchJson<T>(
   const isMultipart =
     typeof FormData !== 'undefined' && requestOptions.body instanceof FormData;
 
-  let response: Response;
-
   try {
-    response = await expoFetch(`${API_URL}${path}`, {
+    const { response, payload } = await timedFetch(`${API_URL}${path}`, {
       ...requestOptions,
       credentials: preview ? 'omit' : 'include',
       headers: {
@@ -190,7 +207,8 @@ async function fetchJson<T>(
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...headers,
       },
-    });
+    }, 30000);
+    return { payload, status: response.status, ok: response.ok };
   } catch (error) {
     const reason = error instanceof Error && error.message ? ` (${error.message})` : '';
 
@@ -199,12 +217,6 @@ async function fetchJson<T>(
       0,
     );
   }
-
-  return {
-    payload: (await response.json().catch(() => ({}))) as T & ErrorPayload,
-    status: response.status,
-    ok: response.ok,
-  };
 }
 
 export async function apiRequest<T>(
@@ -244,13 +256,11 @@ async function uploadFile<T>(
 
   formData.append(options.fieldName, file, file.name || 'answer-sheet');
 
-  let response: Response;
-
   try {
     // FileSystemUploadTask.start can be rejected by Expo Go before the
     // request reaches Laravel. Expo SDK 58 documents File as a Blob, so use
     // expo/fetch + FormData for a normal multipart request instead.
-    response = await expoFetch(`${API_URL}${path}`, {
+    const { response, payload } = await timedFetch(`${API_URL}${path}`, {
       method: 'POST',
       credentials: preview ? 'omit' : 'include',
       headers: {
@@ -258,7 +268,8 @@ async function uploadFile<T>(
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: formData,
-    });
+    }, 90000);
+    return { payload, status: response.status };
   } catch (error) {
     const reason = error instanceof Error && error.message ? ` (${error.message})` : '';
 
@@ -267,16 +278,6 @@ async function uploadFile<T>(
       0,
     );
   }
-
-  let payload: T & ErrorPayload;
-
-  try {
-    payload = (await response.json()) as T & ErrorPayload;
-  } catch {
-    payload = {} as T & ErrorPayload;
-  }
-
-  return { payload, status: response.status };
 }
 
 export async function apiUploadFile<T>(
@@ -284,7 +285,10 @@ export async function apiUploadFile<T>(
   file: File,
   options: FileUploadOptions,
 ): Promise<T> {
-  const bearer = currentToken(options.token);
+  let bearer = currentToken(options.token);
+  if (bearer && authHandlers?.needsRefreshBeforeUpload?.()) {
+    bearer = await refreshAccessToken();
+  }
   let result = await uploadFile<T>(path, file, options, bearer);
 
   if (result.status === 401 && bearer && authHandlers) {

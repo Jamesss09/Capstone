@@ -146,6 +146,28 @@ class OmrProcessingTest extends TestCase
         Queue::assertPushed(ProcessOmrSheet::class, 1);
     }
 
+    public function test_recovery_after_lost_response_preserves_rejection_but_allows_replacement(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+        $staff = $this->omrUser();
+        $applicant = $this->omrApplicant($staff, $this->completeAnswerKey($staff));
+        Sanctum::actingAs($staff);
+        $bytes = UploadedFile::fake()->image('sheet.jpg', 600, 800)->get();
+        $send = fn ($image) => $this->post('/api/sheets/upload', [
+            'applicant_id' => $applicant->id,
+            'recover_upload' => '1',
+            'image' => UploadedFile::fake()->createWithContent('sheet.jpg', $image),
+        ])->assertAccepted();
+        $id = $send($bytes)->json('job.id');
+        OmrProcessingJob::findOrFail($id)->update(['status' => 'Failed', 'error_message' => 'Too blurry']);
+        $send($bytes)->assertJsonPath('job.id', $id)->assertJsonPath('job.status', 'Failed');
+        Queue::assertPushed(ProcessOmrSheet::class, 1);
+        $replacement = $send(UploadedFile::fake()->image('new.jpg', 650, 900)->get());
+        $this->assertNotSame($id, $replacement->json('job.id'));
+        Queue::assertPushed(ProcessOmrSheet::class, 2);
+    }
+
     public function test_staff_cannot_reuse_another_staffs_submission_uuid(): void
     {
         Storage::fake('local');

@@ -34,6 +34,7 @@ type ExaminationResult = {
   total_items: number;
   correct_count: number;
   incorrect_count: number;
+  invalid_count?: number;
   passing_score: string | number;
   answer_key: {
     id: number;
@@ -317,6 +318,16 @@ export function ResultScreen() {
                 </Text>
               </View>
             </View>
+
+            {!!result.invalid_count && (
+              <View style={styles.errorBox}>
+                <Ionicons name="warning-outline" color={colors.danger} size={18} />
+                <Text style={styles.errorText}>
+                  Invalid answers: {result.invalid_count}. Check the paper for multiple marks
+                  or unexpected detections before filing this score.
+                </Text>
+              </View>
+            )}
 
             <View style={styles.fileDivider}>
               <View style={styles.dividerLine} />

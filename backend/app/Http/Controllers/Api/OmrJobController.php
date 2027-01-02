@@ -47,6 +47,7 @@ class OmrJobController extends Controller
                 Rule::in(config('courses')),
             ],
             'image' => 'required|image|mimes:jpeg,png|max:10240',
+            'recover_upload' => 'sometimes|boolean',
         ]);
 
         $disk = 'local';
@@ -98,7 +99,11 @@ class OmrJobController extends Controller
 
                 if ($existingSheet !== null) {
                     $latestJob = $existingSheet->processingJobs->sortByDesc('id')->first();
-                    if ($latestJob !== null && $latestJob->status !== 'Failed') {
+                    // A lost upload response may outlive a fast quality rejection.
+                    // Return that rejection instead of queueing the same image again.
+                    $recoverSameImage = ($data['recover_upload'] ?? false)
+                        && $existingSheet->image_hash === $hash;
+                    if ($latestJob !== null && ($latestJob->status !== 'Failed' || $recoverSameImage)) {
                         $keepUploadedImage = false;
                         $shouldDispatch = false;
 

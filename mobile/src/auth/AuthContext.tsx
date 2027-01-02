@@ -169,6 +169,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     return configureApiAuth({
       getAccessToken: () => sessionRef.current?.token ?? null,
+      needsRefreshBeforeUpload: () => {
+        const expiry = sessionRef.current?.expiresAt;
+        return !!expiry && Date.parse(expiry) <= Date.now() + 90000;
+      },
       refreshAccessToken: refreshCurrentSession,
       onSessionExpired: () => commitSession(null).catch(() => undefined),
     });

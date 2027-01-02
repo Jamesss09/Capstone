@@ -21,6 +21,12 @@ import { ApiError, apiRequest, apiUploadFile } from '@/lib/api';
 import { colors } from '@/theme/colors';
 
 type JobStatus = 'Queued' | 'Processing' | 'Completed' | 'Failed';
+type Recovery = 'photo' | 'upload' | 'status' | 'back';
+
+function temporary(error: unknown) {
+  return error instanceof ApiError &&
+    (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500);
+}
 
 type UploadResponse = {
   applicant: {
@@ -64,7 +70,10 @@ export function ProcessingScreen() {
   const photoMimeType = photo?.mimeType ?? 'image/jpeg';
   const applicantId = applicant ? String(applicant.id) : null;
   const applicantCode = applicant?.code ?? 'Generating…';
-  const hasStartedRef = useRef(false);
+  const startedAttempt = useRef(-1);
+  const [attempt, setAttempt] = useState(0);
+  const [recovery, setRecovery] = useState<Recovery>('back');
+  const [reconnecting, setReconnecting] = useState(false);
   const isMountedRef = useRef(true);
   const [status, setStatus] = useState<JobStatus>('Queued');
   const [jobId, setJobId] = useState<number | null>(null);
@@ -82,11 +91,54 @@ export function ProcessingScreen() {
   }, []);
 
   useEffect(() => {
-    if (hasStartedRef.current) {
-      return;
-    }
+    if (startedAttempt.current === attempt) return;
+    startedAttempt.current = attempt;
 
-    hasStartedRef.current = true;
+    async function monitor(id: number, accessToken: string) {
+      let outages = 0;
+      const deadline = Date.now() + 240000;
+      while (isMountedRef.current && Date.now() < deadline) {
+        try {
+          const response = await apiRequest<JobStatusResponse>(`/omr-jobs/${id}`, {
+            method: 'GET', token: accessToken,
+          });
+          if (!isMountedRef.current) return;
+          const job = response?.job;
+          if (job?.id !== id || !['Queued', 'Processing', 'Completed', 'Failed'].includes(job.status)) {
+            throw new ApiError('Incomplete processing status.', 0);
+          }
+          outages = 0;
+          setReconnecting(false);
+          setStatus(job.status);
+          if (job.status === 'Completed') {
+            setIsComplete(true);
+            return;
+          }
+          if (job.status === 'Failed') {
+            const detail = job.error_message ?? '';
+            if (/recapture|capture quality|too blurry|too dark/i.test(detail)) {
+              setRecovery('photo');
+              setErrorMessage(/too blurry/i.test(detail)
+                ? 'The photo was too blurry to score. Use bright, even light, wait for focus, then hold the phone steady.'
+                : detail);
+            } else {
+              setRecovery('upload');
+              setErrorMessage(detail || 'The server could not process this sheet. Retry the same photo.');
+            }
+            return;
+          }
+        } catch (error) {
+          if (!isMountedRef.current) return;
+          if (!temporary(error) || ++outages > 2) throw error;
+          setReconnecting(true);
+        }
+        await new Promise<void>((resolve) => setTimeout(resolve, 1500 * (outages + 1)));
+      }
+      if (isMountedRef.current) {
+        setRecovery('status');
+        setErrorMessage('Your photo was received. Check this job again without uploading it twice.');
+      }
+    }
 
     async function uploadAndMonitor() {
       if (!photoUri || (!applicantId && !applicantDraft) || !token) {
@@ -94,13 +146,18 @@ export function ProcessingScreen() {
         return;
       }
 
-      let requestStage = 'uploading the answer sheet';
-
+      let acceptedId = jobId;
       try {
+        if (acceptedId !== null) {
+          await monitor(acceptedId, token);
+          return;
+        }
         const imageFile = new File(photoUri);
 
-        if (!imageFile.exists || imageFile.size === 0) {
-          throw new ApiError('The selected answer sheet image is unavailable or empty.', 0);
+        if (!imageFile.exists || imageFile.size === 0 || imageFile.size > 10 * 1024 * 1024) {
+          setRecovery('photo');
+          setErrorMessage('Select an available, non-empty photo of 10 MB or less.');
+          return;
         }
 
         const parameters: Record<string, string> = applicantId
@@ -113,6 +170,8 @@ export function ProcessingScreen() {
               student_type: applicantDraft!.studentType,
               course: applicantDraft!.course,
             };
+        if (attempt > 0 && status !== 'Failed') parameters.recover_upload = '1';
+        setStatus('Queued');
         const upload = await apiUploadFile<UploadResponse>('/sheets/upload', imageFile, {
           fieldName: 'image',
           mimeType: photoMimeType || imageFile.type || 'image/jpeg',
@@ -124,60 +183,52 @@ export function ProcessingScreen() {
           return;
         }
 
+        if (!Number.isInteger(upload?.applicant?.id) || !Number.isInteger(upload?.job?.id)) {
+          throw new ApiError('Incomplete upload confirmation.', 0);
+        }
+        acceptedId = upload.job.id;
         setApplicant({
           id: upload.applicant.id,
           code: formatApplicantId(upload.applicant.id),
         });
-        setJobId(upload.job.id);
-        requestStage = 'checking processing status';
-
-        for (let attempt = 0; attempt < 120; attempt += 1) {
-          const response = await apiRequest<JobStatusResponse>(`/omr-jobs/${upload.job.id}`, {
-            method: 'GET',
-            token,
-          });
-
-          if (!isMountedRef.current) {
-            return;
-          }
-
-          setStatus(response.job.status);
-
-          if (response.job.status === 'Completed') {
-            setIsComplete(true);
-            return;
-          }
-
-          if (response.job.status === 'Failed') {
-            setErrorMessage(response.job.error_message ?? 'OMR processing failed. Please recapture the sheet.');
-            return;
-          }
-
-          await new Promise<void>((resolve) => setTimeout(resolve, 1500));
-        }
-
-        setErrorMessage('Processing is taking longer than expected. Please check the result later.');
+        setJobId(acceptedId);
+        await monitor(acceptedId, token);
       } catch (error) {
-        if (isMountedRef.current) {
-          setErrorMessage(
-            error instanceof ApiError
-              ? `${requestStage}: ${error.message}`
-              : `Error while ${requestStage}. Please try again.`,
-          );
+        if (!isMountedRef.current) return;
+        setReconnecting(false);
+        if (temporary(error)) {
+          setRecovery(acceptedId === null ? 'upload' : 'status');
+          setErrorMessage(acceptedId === null
+            ? 'Upload not confirmed. Check your connection and retry the same photo and applicant.'
+            : 'Your photo was received, but the connection was interrupted. Check the job again.');
+        } else {
+          const message = error instanceof Error ? error.message : 'Please go back and try again.';
+          const invalidPhoto = error instanceof ApiError && (error.status === 413 ||
+            (error.status === 422 && /image|jpeg|png|photo/i.test(message)));
+          setRecovery(invalidPhoto ? 'photo' : 'back');
+          setErrorMessage(error instanceof ApiError && error.status === 413
+            ? 'This image is too large. Choose a photo of 10 MB or less.' : message);
         }
       }
     }
 
     void uploadAndMonitor();
-  }, [applicantDraft, applicantId, photoMimeType, photoUri, setApplicant, submissionId, token]);
+  }, [applicantDraft, applicantId, attempt, jobId, photoMimeType, photoUri, setApplicant, status, submissionId, token]);
 
-  const statusText = errorMessage
-    ? 'Processing could not be completed.'
-    : isComplete
-      ? 'Answer sheet processed.'
-      : status === 'Queued'
-        ? 'Waiting for the OMR queue...'
-        : 'Detecting answer bubbles...';
+  const action = {
+    photo: source === 'upload' ? 'Choose Another Photo' : 'Recapture Answer Sheet',
+    upload: 'Retry Same Photo',
+    status: 'Check Status Again',
+    back: 'Go Back',
+  }[recovery];
+
+  function statusText() {
+    if (errorMessage) return recovery === 'photo' ? 'A new photo is needed.' : 'Processing interrupted.';
+    if (isComplete) return 'Answer sheet processed.';
+    if (reconnecting) return 'Reconnecting to the processing job…';
+    if (jobId === null) return 'Uploading the answer sheet…';
+    return status === 'Queued' ? 'Waiting for the OMR queue...' : 'Detecting answer bubbles...';
+  }
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'right', 'bottom', 'left']}>
@@ -188,7 +239,7 @@ export function ProcessingScreen() {
         <View style={styles.contentWidth}>
           <Text style={styles.title}>Processing</Text>
           <Text style={styles.subtitle}>
-            {errorMessage ? 'Review the scan and try again.' : 'Analyzing the answer sheet...'}
+            {errorMessage ? 'Review the message below.' : 'Analyzing the answer sheet...'}
           </Text>
 
           <View style={styles.applicantCard}>
@@ -197,7 +248,7 @@ export function ProcessingScreen() {
             {jobId !== null ? <Text style={styles.jobText}>Processing job #{jobId}</Text> : null}
           </View>
 
-          <View style={styles.bubbleCard}>
+          {!errorMessage && <View style={styles.bubbleCard}>
             {BUBBLE_ROWS.map((row, rowIndex) => (
               <View key={rowIndex} style={styles.bubbleRow}>
                 <Text style={styles.rowNumber}>{String(rowIndex + 1).padStart(2, '0')}</Text>
@@ -209,9 +260,9 @@ export function ProcessingScreen() {
                 ))}
               </View>
             ))}
-          </View>
+          </View>}
 
-          <Text style={styles.statusText}>{statusText}</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.statusText}>{statusText()}</Text>
           <View style={styles.progressTrack}>
             <View style={[styles.progressFill, isComplete && styles.progressFillComplete]} />
           </View>
@@ -255,13 +306,18 @@ export function ProcessingScreen() {
           {errorMessage ? (
             <Pressable
               onPress={() => {
-                router.replace(source === 'upload' ? '/upload' : '/capture');
+                if (recovery === 'back') return router.back();
+                if (recovery === 'photo') return router.replace(source === 'upload' ? '/upload' : '/capture');
+                if (recovery === 'upload') setJobId(null);
+                setErrorMessage(null);
+                setReconnecting(false);
+                setAttempt((value) => value + 1);
               }}
               accessibilityRole="button"
-              accessibilityLabel="Recapture answer sheet"
+              accessibilityLabel={action}
               style={styles.retryButton}
             >
-              <Text style={styles.retryButtonText}>Recapture Answer Sheet</Text>
+              <Text style={styles.retryButtonText}>{action}</Text>
             </Pressable>
           ) : null}
         </View>

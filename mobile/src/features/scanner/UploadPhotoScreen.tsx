@@ -58,6 +58,10 @@ export function UploadPhotoScreen() {
       if (!result.canceled && result.assets[0]) {
         const asset = result.assets[0];
         const mimeType = asset.mimeType ?? 'image/jpeg';
+        if ((asset.fileSize ?? 0) > 10 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/jpg'].includes(mimeType)) {
+          setErrorMessage('Use a JPEG or PNG photo of 10 MB or less. Try standard resolution on your phone.');
+          return;
+        }
         const persistedUri = await persistAnswerSheetPhoto(asset.uri, mimeType);
         setSource('upload');
         setPhoto({

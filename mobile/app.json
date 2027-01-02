@@ -22,6 +22,7 @@
     },
     "plugins": [
       "expo-router",
+      "./plugins/withSheetQuality",
       "expo-secure-store",
       [
         "expo-camera",
